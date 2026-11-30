@@ -3,12 +3,13 @@ import logging
 import os
 import time
 from uuid import uuid4
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.engine import URL
@@ -37,7 +38,7 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
         finally:
             engine.dispose()
 
-    app = FastAPI(title="Stockroom API", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="Stockroom API", version="0.7.0", lifespan=lifespan)
 
     logger = logging.getLogger('stockroom.requests')
 
@@ -103,6 +104,21 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
                   for error in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": detail})
 
+    web = Path(__file__).with_name("web")
+
+    @app.get("/", include_in_schema=False)
+    def workspace():
+        return FileResponse(web / "index.html", headers={
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "Referrer-Policy": "no-referrer",
+        })
+
+    @app.get("/assets/{name}", include_in_schema=False)
+    def asset(name: str):
+        if name not in {"style.css", "app.js"}:
+            raise service.DomainError(404, "asset_not_found")
+        return FileResponse(web / name)
+
     @app.get('/health/live')
     def live():
         return {'status': 'ok'}
@@ -153,6 +169,12 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
     def create_product(data: ProductCreate, _: auth.Principal = Depends(admin), db: Session = Depends(session)):
         return transact(db, lambda: service.create_product(db, data))
 
+    @app.get("/products", response_model=list[ProductView])
+    def products(after: Annotated[str, Query(max_length=64)] = "",
+                 limit: Annotated[int, Query(ge=1, le=50)] = 20,
+                 _: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        return service.products(db, after, limit)
+
     @app.get("/products/{sku}", response_model=ProductView)
     def get_product(sku: str, _: auth.Principal = Depends(principal), db: Session = Depends(session)):
         return service.get_product(db, sku)
@@ -184,6 +206,12 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
         if not created:
             response.status_code = 200
         return order
+
+    @app.get("/orders", response_model=list[OrderView], response_model_exclude_none=True)
+    def orders(after: Annotated[str, Query(max_length=36)] = "",
+               limit: Annotated[int, Query(ge=1, le=20)] = 10,
+               user: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        return service.orders(db, user.id, after, limit)
 
     @app.get("/orders/{order_id}", response_model=OrderView, response_model_exclude_none=True)
     def get_order(order_id: str, user: auth.Principal = Depends(principal), db: Session = Depends(session)):

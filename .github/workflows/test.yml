@@ -16,8 +16,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -c constraints.txt '.[test,quality]'
+      - run: pip install -c constraints.txt '.[test,quality,browser]'
+      - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest -q
+        env:
+          STOCKROOM_BROWSER_TESTS: "1"
       - run: ruff check src tests
       - run: mypy src/stockroom
   postgres:

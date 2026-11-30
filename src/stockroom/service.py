@@ -165,3 +165,13 @@ def movements(db: Session, sku: str, after: int, limit: int) -> list[Movement]:
     if not page:
         get_product(db, sku)  # Distinguish an empty page from an unknown product.
     return page
+
+
+def products(db: Session, after: str, limit: int) -> list[Product]:
+    return list(db.scalars(select(Product).where(Product.sku > after).order_by(Product.sku).limit(limit)))
+
+
+def orders(db: Session, owner_id: str, after: str, limit: int) -> list[Order]:
+    # Limit the parent query before loading its bounded item collections.
+    return list(db.scalars(select(Order).where(Order.owner_id == owner_id, Order.id > after)
+                           .order_by(Order.id).limit(limit)))

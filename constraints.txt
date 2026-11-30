@@ -40,3 +40,5 @@ ruff==0.11.13
 mypy==1.16.1
 mypy-extensions==1.1.0
 pathspec==0.12.1
+playwright==1.57.0
+pyee==13.0.0
