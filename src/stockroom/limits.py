@@ -34,8 +34,8 @@ def check(db: Session, action: str, peer: str, email: str) -> None:
                     index_elements=[AuthAttempt.scope, AuthAttempt.window_start],
                     set_={'attempts': AuthAttempt.attempts + 1},
                     where=AuthAttempt.attempts < limit,
-                ).returning(AuthAttempt.attempts)
-                if db.scalar(statement) is None:
+                )
+                if db.scalar(statement.returning(AuthAttempt.attempts)) is None:
                     return False
         return True
 

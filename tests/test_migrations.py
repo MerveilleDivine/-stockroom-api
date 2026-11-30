@@ -25,6 +25,7 @@ def test_migration_preserves_historical_stock_and_orders(database_url):
         with sessions() as db:
             order = db.get(Order, "old")
             assert order.quantity == 3 and order.status == "reserved"
+            assert order.expires_at is None and order.expired_at is None
             owner = db.get(User, order.owner_id)
             assert owner.active is False
             assert db.scalar(text("SELECT stock FROM products WHERE sku='A'")) == 7

@@ -71,6 +71,7 @@ def login(db: Session, email: str, password: str) -> str:
     with db.begin():
         row = db.execute(select(User.id, User.password_hash, User.active).where(User.email == email)).one_or_none()
     password_hash = row.password_hash if row is not None and row.active else _dummy_hash
+    valid: bool
     try:
         valid = _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):

@@ -1,3 +1,4 @@
+from time import time
 from uuid import uuid4
 from typing import cast
 
@@ -8,6 +9,9 @@ from sqlalchemy.orm import Session
 
 from .models import Movement, Order, OrderItem, Product
 from .schemas import MultiOrderCreate, OrderCreate, ProductCreate
+
+
+RESERVATION_SECONDS = 15 * 60
 
 
 class DomainError(Exception):
@@ -77,7 +81,8 @@ def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_i
                 return replay(existing, items)
             # Flush the unique request before touching inventory. Every operation
             # locks products in SKU order, preventing cyclic product lock waits.
-            order = Order(id=str(uuid4()), owner_id=owner_id, idempotency_key=key, status="reserved")
+            order = Order(id=str(uuid4()), owner_id=owner_id, idempotency_key=key, status="reserved",
+                          expires_at=int(time()) + RESERVATION_SECONDS)
             db.add(order)
             db.flush()
             for sku, quantity in items:
@@ -98,6 +103,14 @@ def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_i
         raise
 
 
+def release(db: Session, order: Order) -> None:
+    """Restore all lines after winning the reserved-to-cancelled transition."""
+    for item in order.items:
+        db.execute(update(Product).where(Product.sku == item.sku).values(
+            stock=Product.stock + item.quantity, reserved_stock=Product.reserved_stock - item.quantity))
+        db.add(Movement(sku=item.sku, order_id=order.id, kind="cancel", delta=item.quantity))
+
+
 def cancel(db: Session, order_id: str, owner_id: str | None) -> Order:
     with db.begin():
         changed = db.execute(update(Order).where(
@@ -105,11 +118,19 @@ def cancel(db: Session, order_id: str, owner_id: str | None) -> Order:
         ).values(status="cancelled").returning(Order.id)).scalar_one_or_none()
         order = get_order(db, order_id, owner_id)
         if changed is not None:
-            for item in order.items:
-                db.execute(update(Product).where(Product.sku == item.sku).values(
-                    stock=Product.stock + item.quantity, reserved_stock=Product.reserved_stock - item.quantity))
-                db.add(Movement(sku=item.sku, order_id=order.id, kind="cancel", delta=item.quantity))
+            release(db, order)
         return order
+
+
+def expire(db: Session, order_id: str, now: int) -> bool:
+    with db.begin():
+        changed = db.scalar(update(Order).where(
+            Order.id == order_id, Order.status == "reserved", Order.expires_at <= now
+        ).values(status="cancelled", expired_at=now).returning(Order.id))
+        if changed is None:
+            return False
+        release(db, get_order(db, order_id, None))
+        return True
 
 
 def restock(db: Session, sku: str, quantity: int, key: str) -> tuple[Movement, bool]:

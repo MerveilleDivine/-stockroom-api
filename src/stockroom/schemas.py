@@ -38,6 +38,8 @@ class OrderView(BaseModel):
     id: str
     status: Literal["reserved", "cancelled"]
     items: list[OrderItemView]
+    expires_at: int | None = None
+    expired_at: int | None = None
     sku: SKU | None = None
     quantity: Quantity | None = None
 

@@ -50,13 +50,25 @@ Register and log in with `{"email":"customer@example.com","password":"a-long-uni
 - Passwords are hashed using Argon2id. Opaque random session tokens are stored as SHA-256 digests, expire after one hour and can be individually revoked. Login returns generic credential errors and validation errors do not echo raw input values. Password verification is outside the database transaction; an atomic credential-state check precedes session creation. Registration returns a generic 202 for valid new or existing emails, without replacing an existing password.
 - FastAPI handles HTTP concerns, the service module owns transactions and business rules, and SQLAlchemy models define persistence. Authentication uses a separate read-only session so it does not accidentally start the business transaction.
 
-Replenish inventory with `{"quantity": 10}` and an `Idempotency-Key` scoped to the product. Available plus reserved stock is capped at one million units per product, so cancellation always has capacity to restore reserved units. Reservation and cancellation acquire product locks in sorted SKU order and update all items atomically. Inventory movements are committed with their stock changes; the opening movement reflects the available stock at migration, not reconstructed historical events. Movement timestamps are UTC Unix seconds. History is cursor-paginated (maximum 100 rows per request). No background worker or additional service is required.
+Replenish inventory with `{"quantity": 10}` and an `Idempotency-Key` scoped to the product. Available plus reserved stock is capped at one million units per product, so cancellation always has capacity to restore reserved units. Reservation and cancellation acquire product locks in sorted SKU order and update all items atomically. Inventory movements are committed with their stock changes; the opening movement reflects the available stock at migration, not reconstructed historical events. Movement timestamps are UTC Unix seconds. History is cursor-paginated (maximum 100 rows per request). New reservations expire after 15 minutes. The expiry task runs outside the API; no message broker or permanently running worker is required.
+
+## Background reservation expiry
+
+Run this command once per minute using the deployment platform's scheduler:
+
+```sh
+python -m stockroom expire-reservations --limit 100
+```
+
+Each invocation scans at most 100 due reservations using an indexed deadline, then completes each in its own transaction. The conditional `reserved` → `cancelled` transition, inventory restoration and movement history commit together. Concurrent invocations and customer cancellation cannot release stock twice. A failed or interrupted transaction leaves the reservation available for the next invocation; committed work is not repeated. The API returns `expires_at` for newly created reservations and `expired_at` when the expiry task cancels one (UTC Unix seconds). Manual cancellation has no `expired_at`. Retrying an order returns its existing status and original deadline. Historical reservations are not given a retroactive deadline.
+
+This task is deliberately specialized, not a generic message queue: no Redis, Celery, polling loop, extra job table or external side effects. Expiration is eventual, not a hard real-time guarantee; delayed scheduling or a backlog can hold inventory beyond the deadline. The deployment must run the scheduler; if it is down, a later run catches up in bounded batches. Monitor the scheduler's exit status and execution frequency. Keep the existing authentication cleanup schedule separate.
 
 ## Database migrations
 
 Alembic migrations are packaged with the application. Apply them explicitly before starting the API. Startup refuses an outdated or unversioned schema; it does not modify tables.
 
-The first revision creates inventory tables; the second introduces accounts and sessions; the third creates shared authentication rate-limit counters; the fourth normalizes order items, records reserved stock and initializes movement history. Existing reservations in a **versioned** first-revision database retain their stock and status and are assigned to a disabled legacy account. Administrators may manage them, but ordinary customers cannot claim them. Destructive downgrades are intentionally unsupported; back up the database before migrating.
+The first revision creates inventory tables; the second introduces accounts and sessions; the third creates shared authentication rate-limit counters; the fourth normalizes order items, records reserved stock and initializes movement history; the fifth adds reservation deadlines and an index for due work. Pre-existing reservations have no deadline and are not automatically cancelled. Existing reservations in a **versioned** first-revision database retain their stock and status and are assigned to a disabled legacy account. Administrators may manage them, but ordinary customers cannot claim them. Destructive downgrades are intentionally unsupported; back up the database before migrating.
 
 The original pre-Alembic (0.1) SQLite database is not automatically adopted: for disposable development data, use a new database file. If it contains important data, back it up and arrange a verified import or migration rather than stamping or deleting it blindly.
 
@@ -72,7 +84,7 @@ The suite exercises the real HTTP interface and database, including concurrent r
 
 Set `TEST_POSTGRES_URL` to a dedicated PostgreSQL **test** database URL and install `.[test,postgres]` to run the same suite against PostgreSQL. Tests create and remove unique schemas; the test role needs permission to create schemas. CI defines two jobs: SQLite with quality checks, and PostgreSQL. Superseded runs are cancelled; feature branch pushes do not duplicate pull-request runs. PostgreSQL execution remains unverified locally. The constraints file pins the locally exercised dependency graph and separately pins PostgreSQL and Windows additions; it is not a hash-verified or platform-resolved lock.
 
-Run the quality checks after installing `.[test,quality]` with `-c constraints.txt`: `ruff check src tests` and `mypy src/stockroom`. Both are CI steps; they were not executable in the local release environment.
+Run the quality checks after installing `.[test,quality]` with `-c constraints.txt`: `ruff check src tests` and `mypy src/stockroom`. Both are CI steps.
 
 ## Operations and security boundaries
 
@@ -85,4 +97,4 @@ Run the quality checks after installing `.[test,quality]` with `-c constraints.t
 
 ## Scope and deployment limits
 
-Multi-product reservations, cancellation, customer registration, role authorization and migrations are implemented. Before public deployment, complete email verification and account recovery, configure TLS and trusted proxies, schedule cleanup, and verify PostgreSQL concurrency, dependency installation and CI checks. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Load testing and background processing are not implemented yet.
+Multi-product reservations, cancellation, customer registration, role authorization and migrations are implemented. Before public deployment, complete email verification and account recovery, configure TLS and trusted proxies, schedule cleanup, and verify PostgreSQL concurrency, dependency installation and CI checks. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Load testing and general-purpose asynchronous event delivery are not implemented yet. Reservation expiry requires an external scheduler.

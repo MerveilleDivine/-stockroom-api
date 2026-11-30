@@ -23,7 +23,7 @@ from .schemas import Credentials, MovementView, MultiOrderCreate, OrderCreate, O
 
 
 def create_app(database_url: str | URL | None = None) -> FastAPI:
-    engine, sessions = connect(database_url or os.getenv("DATABASE_URL", "sqlite:///stockroom.db"))
+    engine, sessions = connect(database_url or os.environ.get("DATABASE_URL") or "sqlite:///stockroom.db")
     bearer = HTTPBearer(auto_error=False)
 
     @asynccontextmanager
@@ -34,7 +34,7 @@ def create_app(database_url: str | URL | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="Stockroom API", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Stockroom API", version="0.4.0", lifespan=lifespan)
 
     logger = logging.getLogger('stockroom.requests')
 

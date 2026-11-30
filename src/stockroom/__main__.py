@@ -6,6 +6,7 @@ from . import auth
 from .database import connect
 from .migration import require_current_schema, upgrade
 from .service import DomainError
+from .worker import expire_due, MAX_BATCH
 
 
 def main():
@@ -13,6 +14,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="Apply versioned migrations")
     commands.add_parser("cleanup", help="Remove expired sessions and old rate counters")
+    expiry = commands.add_parser("expire-reservations", help="Release a bounded batch of overdue reservations")
+    expiry.add_argument("--limit", type=int, default=MAX_BATCH, choices=range(1, MAX_BATCH + 1), metavar="1-100")
     admin = commands.add_parser("create-admin", help="Provision an administrator locally")
     admin.add_argument("email")
     args = parser.parse_args()
@@ -26,6 +29,9 @@ def main():
             with sessions() as db:
                 sessions_removed, counters_removed = auth.cleanup(db)
             print(f"Removed {sessions_removed} sessions and {counters_removed} counters.")
+        elif args.command == "expire-reservations":
+            require_current_schema(engine)
+            print(f"Expired {expire_due(sessions, args.limit)} reservations.")
         else:
             require_current_schema(engine)
             password = getpass.getpass("Password (at least 12 characters): ")

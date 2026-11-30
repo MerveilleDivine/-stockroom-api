@@ -22,18 +22,6 @@ jobs:
       - run: mypy src/stockroom
   postgres:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: stockroom
-          POSTGRES_PASSWORD: stockroom_test
-          POSTGRES_DB: stockroom_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd 'pg_isready -U stockroom -d stockroom_test'
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       TEST_POSTGRES_URL: postgresql+psycopg://stockroom:stockroom_test@localhost:5432/stockroom_test
     steps:
@@ -41,5 +29,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Start PostgreSQL
+        run: |
+          docker run --rm -d --name stockroom-test-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=stockroom -e POSTGRES_PASSWORD=stockroom_test -e POSTGRES_DB=stockroom_test postgres:16
+          for attempt in $(seq 1 30); do
+            if docker exec stockroom-test-db pg_isready -h 127.0.0.1 -U stockroom -d stockroom_test; then exit 0; fi
+            sleep 1
+          done
+          docker logs stockroom-test-db
+          exit 1
       - run: pip install -c constraints.txt '.[test,postgres]'
       - run: python -m pytest -q
+      - name: Stop PostgreSQL
+        if: always()
+        run: docker stop stockroom-test-db || true

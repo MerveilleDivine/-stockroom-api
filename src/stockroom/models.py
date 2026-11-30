@@ -43,12 +43,16 @@ class Order(Base):
     __table_args__ = (
         CheckConstraint("status IN ('reserved', 'cancelled')", name="order_status_valid"),
         UniqueConstraint("owner_id", "idempotency_key", name="order_owner_key_unique"),
+        Index("ix_orders_due", "status", "expires_at", "id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(16))
+
+    expires_at: Mapped[int | None] = mapped_column(BigInteger)
+    expired_at: Mapped[int | None] = mapped_column(BigInteger)
 
     items: Mapped[list["OrderItem"]] = relationship(order_by="OrderItem.sku", lazy="selectin")
 
