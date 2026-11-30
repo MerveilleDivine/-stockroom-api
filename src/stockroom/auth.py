@@ -8,7 +8,7 @@ from typing import cast
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, tuple_, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,6 +17,7 @@ from .models import AccessSession, AuthAttempt, User
 from .service import DomainError
 
 SESSION_SECONDS = 3600
+CLEANUP_LIMIT = 1000
 _hasher = PasswordHasher()
 # Equalize password-verification work for unknown accounts.
 _dummy_hash = _hasher.hash(secrets.token_urlsafe(32))
@@ -87,7 +88,11 @@ def login(db: Session, email: str, password: str) -> str:
             User.password_hash == password_hash).values(password_hash=replacement).returning(User.id))
         if verified is None:
             raise DomainError(401, 'invalid_credentials')
-        db.execute(delete(AccessSession).where(AccessSession.user_id == row.id, AccessSession.expires_at <= now))
+        # Keep login work bounded even if scheduled cleanup has fallen behind.
+        expired = select(AccessSession.token_hash).where(
+            AccessSession.user_id == row.id, AccessSession.expires_at <= now
+        ).order_by(AccessSession.expires_at, AccessSession.token_hash).limit(CLEANUP_LIMIT)
+        db.execute(delete(AccessSession).where(AccessSession.token_hash.in_(expired)))
         db.add(AccessSession(token_hash=token_hash(token), user_id=row.id, expires_at=now + SESSION_SECONDS))
     return token
 
@@ -108,11 +113,18 @@ def logout(db: Session, token: str) -> None:
         db.execute(delete(AccessSession).where(AccessSession.token_hash == token_hash(token)))
 
 
-def cleanup(db: Session, now: int | None = None) -> tuple[int, int]:
+def cleanup(db: Session, now: int | None = None, limit: int = CLEANUP_LIMIT) -> tuple[int, int]:
     from .limits import WINDOW_SECONDS
 
+    if not 1 <= limit <= CLEANUP_LIMIT:
+        raise ValueError(f"limit must be between 1 and {CLEANUP_LIMIT}")
     cutoff = int(time.time()) if now is None else now
     with db.begin():
-        sessions = db.execute(delete(AccessSession).where(AccessSession.expires_at <= cutoff))
-        counters = db.execute(delete(AuthAttempt).where(AuthAttempt.window_start <= cutoff - WINDOW_SECONDS))
+        expired = select(AccessSession.token_hash).where(AccessSession.expires_at <= cutoff).order_by(
+            AccessSession.expires_at, AccessSession.token_hash).limit(limit)
+        old = select(AuthAttempt.scope, AuthAttempt.window_start).where(
+            AuthAttempt.window_start <= cutoff - WINDOW_SECONDS).order_by(
+                AuthAttempt.window_start, AuthAttempt.scope).limit(limit)
+        sessions = db.execute(delete(AccessSession).where(AccessSession.token_hash.in_(expired)))
+        counters = db.execute(delete(AuthAttempt).where(tuple_(AuthAttempt.scope, AuthAttempt.window_start).in_(old)))
         return cast(CursorResult, sessions).rowcount, cast(CursorResult, counters).rowcount

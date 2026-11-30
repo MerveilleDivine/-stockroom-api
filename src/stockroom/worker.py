@@ -18,8 +18,9 @@ def expire_due(sessions: sessionmaker[Session], limit: int = MAX_BATCH, now: int
     # Release the read transaction before claiming any work. The conditional
     # update in expire() is the claim and completion in a single transaction.
     with sessions() as db:
-        ids = list(db.scalars(select(Order.id).where(Order.status == 'reserved',
-            Order.expires_at <= cutoff).order_by(Order.expires_at, Order.id).limit(limit)))
+        query = select(Order.id).where(Order.status == 'reserved',
+            Order.expires_at <= cutoff).order_by(Order.expires_at, Order.id).limit(limit)
+        ids = transact(db, lambda: list(db.scalars(query)))
     completed = 0
     for order_id in ids:
         with sessions() as db:

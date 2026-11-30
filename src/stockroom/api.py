@@ -34,7 +34,7 @@ def create_app(database_url: str | URL | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="Stockroom API", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Stockroom API", version="0.5.0", lifespan=lifespan)
 
     logger = logging.getLogger('stockroom.requests')
 

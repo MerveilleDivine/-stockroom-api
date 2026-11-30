@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 SKU = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
 Quantity = Annotated[int, Field(strict=True, gt=0, le=1_000_000)]
@@ -42,6 +42,11 @@ class OrderView(BaseModel):
     expired_at: int | None = None
     sku: SKU | None = None
     quantity: Quantity | None = None
+
+    @field_validator("items")
+    @classmethod
+    def canonical_items(cls, items: list[OrderItemView]) -> list[OrderItemView]:
+        return sorted(items, key=lambda item: item.sku)
 
 
 class Restock(Input):

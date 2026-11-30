@@ -66,7 +66,7 @@ def normalized_items(data: OrderCreate | MultiOrderCreate) -> list[tuple[str, in
 
 
 def replay(order: Order, items: list[tuple[str, int]]) -> tuple[Order, bool]:
-    if [(item.sku, item.quantity) for item in order.items] != items:
+    if sorted((item.sku, item.quantity) for item in order.items) != items:
         raise DomainError(409, "idempotency_conflict")
     return order, False
 
@@ -105,7 +105,9 @@ def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_i
 
 def release(db: Session, order: Order) -> None:
     """Restore all lines after winning the reserved-to-cancelled transition."""
-    for item in order.items:
+    # Database collations may differ from Python ordering. Use the same
+    # lock order as reserve() on every backend.
+    for item in sorted(order.items, key=lambda line: line.sku):
         db.execute(update(Product).where(Product.sku == item.sku).values(
             stock=Product.stock + item.quantity, reserved_stock=Product.reserved_stock - item.quantity))
         db.add(Movement(sku=item.sku, order_id=order.id, kind="cancel", delta=item.quantity))
