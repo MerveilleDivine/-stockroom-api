@@ -19,12 +19,15 @@ from . import auth, limits, service
 from .reliability import retryable, transact
 from .database import connect
 from .migration import require_current_schema
+from .http_limits import RequestLimits
 from .schemas import Credentials, MovementView, MultiOrderCreate, OrderCreate, OrderView, ProductCreate, ProductView, Restock, TokenView, UserView
 
 
-def create_app(database_url: str | URL | None = None) -> FastAPI:
+def create_app(database_url: str | URL | None = None, *, registration_enabled: bool | None = None) -> FastAPI:
     engine, sessions = connect(database_url or os.environ.get("DATABASE_URL") or "sqlite:///stockroom.db")
     bearer = HTTPBearer(auto_error=False)
+    if registration_enabled is None:
+        registration_enabled = os.getenv("STOCKROOM_OPEN_REGISTRATION") == "1"
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -34,7 +37,7 @@ def create_app(database_url: str | URL | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="Stockroom API", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Stockroom API", version="0.6.0", lifespan=lifespan)
 
     logger = logging.getLogger('stockroom.requests')
 
@@ -115,6 +118,8 @@ def create_app(database_url: str | URL | None = None) -> FastAPI:
 
     @app.post("/auth/register", status_code=202)
     def register(data: Credentials, request: Request, db: Session = Depends(session)):
+        if not registration_enabled:
+            raise service.DomainError(403, "registration_disabled")
         email = auth.normalize_email(data.email)
         limits.check(db, 'register', request.client.host if request.client else 'unknown', email)
         try:
@@ -188,4 +193,5 @@ def create_app(database_url: str | URL | None = None) -> FastAPI:
     def cancel(order_id: str, user: auth.Principal = Depends(principal), db: Session = Depends(session)):
         return transact(db, lambda: service.cancel(db, order_id, owner_scope(user)))
 
+    app.add_middleware(RequestLimits)
     return app

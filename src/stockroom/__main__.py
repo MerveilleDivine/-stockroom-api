@@ -19,6 +19,8 @@ def main():
     expiry.add_argument("--limit", type=int, default=MAX_BATCH, choices=range(1, MAX_BATCH + 1), metavar="1-100")
     admin = commands.add_parser("create-admin", help="Provision an administrator locally")
     admin.add_argument("email")
+    customer = commands.add_parser("create-customer", help="Provision a customer locally")
+    customer.add_argument("email")
     args = parser.parse_args()
     engine, sessions = connect(os.getenv("DATABASE_URL", "sqlite:///stockroom.db"))
     try:
@@ -39,8 +41,9 @@ def main():
             if password != getpass.getpass("Confirm password: "):
                 parser.error("Passwords do not match")
             with sessions() as db:
-                user = auth.create_user(db, args.email, password, role="admin")
-            print(f"Administrator created: {user.email}")
+                role = "admin" if args.command == "create-admin" else "customer"
+                user = auth.create_user(db, args.email, password, role=role)
+            print(f"{role.capitalize()} created: {user.email}")
     except DomainError as exc:
         parser.error(exc.code)
     finally:

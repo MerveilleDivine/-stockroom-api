@@ -2,6 +2,8 @@ import hashlib
 import secrets
 import time
 from dataclasses import dataclass
+from contextlib import contextmanager
+from threading import BoundedSemaphore
 from uuid import uuid4
 from typing import cast
 
@@ -18,9 +20,23 @@ from .service import DomainError
 
 SESSION_SECONDS = 3600
 CLEANUP_LIMIT = 1000
+HASH_CONCURRENCY = 2
+HASH_WAIT_SECONDS = 2
+_hash_slots = BoundedSemaphore(HASH_CONCURRENCY)
 _hasher = PasswordHasher()
 # Equalize password-verification work for unknown accounts.
 _dummy_hash = _hasher.hash(secrets.token_urlsafe(32))
+
+
+@contextmanager
+def password_slot():
+    # Argon2 is deliberately memory-hard; bound simultaneous work per process.
+    if not _hash_slots.acquire(timeout=HASH_WAIT_SECONDS):
+        raise DomainError(503, "authentication_busy", retry_after=1)
+    try:
+        yield
+    finally:
+        _hash_slots.release()
 
 
 @dataclass(frozen=True)
@@ -48,7 +64,9 @@ def create_user(db: Session, email: str, password: str, role: str = "customer") 
         raise DomainError(422, "invalid_password")
     if role not in {"admin", "customer"}:
         raise ValueError("Invalid role")
-    user = User(id=str(uuid4()), email=email, password_hash=_hasher.hash(password), role=role, active=True)
+    with password_slot():
+        password_hash = _hasher.hash(password)
+    user = User(id=str(uuid4()), email=email, password_hash=password_hash, role=role, active=True)
     try:
         with db.begin():
             db.add(user)
@@ -72,14 +90,15 @@ def login(db: Session, email: str, password: str) -> str:
     with db.begin():
         row = db.execute(select(User.id, User.password_hash, User.active).where(User.email == email)).one_or_none()
     password_hash = row.password_hash if row is not None and row.active else _dummy_hash
-    valid: bool
-    try:
-        valid = _hasher.verify(password_hash, password)
-    except (VerificationError, InvalidHashError):
-        valid = False
-    if not valid or row is None or not row.active:
-        raise DomainError(401, 'invalid_credentials')
-    replacement = _hasher.hash(password) if _hasher.check_needs_rehash(password_hash) else password_hash
+    with password_slot():
+        valid: bool
+        try:
+            valid = _hasher.verify(password_hash, password)
+        except (VerificationError, InvalidHashError):
+            valid = False
+        if not valid or row is None or not row.active:
+            raise DomainError(401, 'invalid_credentials')
+        replacement = _hasher.hash(password) if _hasher.check_needs_rehash(password_hash) else password_hash
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     with db.begin():

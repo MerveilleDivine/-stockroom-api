@@ -5,7 +5,7 @@ from typing import cast
 from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .models import Movement, Order, OrderItem, Product
 from .schemas import MultiOrderCreate, OrderCreate, ProductCreate
@@ -44,7 +44,8 @@ def get_product(db: Session, sku: str) -> Product:
 
 
 def get_order(db: Session, order_id: str, owner_id: str | None) -> Order:
-    order = db.scalar(select(Order).where(*order_scope(order_id, owner_id)))
+    order = db.scalars(select(Order).options(joinedload(Order.items)).where(
+        *order_scope(order_id, owner_id))).unique().one_or_none()
     if order is None:
         raise DomainError(404, "order_not_found")
     return order
@@ -73,10 +74,11 @@ def replay(order: Order, items: list[tuple[str, int]]) -> tuple[Order, bool]:
 
 def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_id: str) -> tuple[Order, bool]:
     items = normalized_items(data)
-    lookup = select(Order).where(Order.owner_id == owner_id, Order.idempotency_key == key)
+    lookup = select(Order).options(joinedload(Order.items)).where(
+        Order.owner_id == owner_id, Order.idempotency_key == key)
     try:
         with db.begin():
-            existing = db.scalar(lookup)
+            existing = db.scalars(lookup).unique().one_or_none()
             if existing is not None:
                 return replay(existing, items)
             # Flush the unique request before touching inventory. Every operation
@@ -97,7 +99,7 @@ def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_i
                        for sku, quantity in items)
         return order, True
     except IntegrityError:
-        existing = db.scalar(lookup)
+        existing = db.scalars(lookup).unique().one_or_none()
         if existing is not None:
             return replay(existing, items)
         raise
@@ -158,6 +160,8 @@ def restock(db: Session, sku: str, quantity: int, key: str) -> tuple[Movement, b
 
 
 def movements(db: Session, sku: str, after: int, limit: int) -> list[Movement]:
-    get_product(db, sku)
-    return list(db.scalars(select(Movement).where(Movement.sku == sku, Movement.id > after)
+    page = list(db.scalars(select(Movement).where(Movement.sku == sku, Movement.id > after)
                            .order_by(Movement.id).limit(limit)))
+    if not page:
+        get_product(db, sku)  # Distinguish an empty page from an unknown product.
+    return page

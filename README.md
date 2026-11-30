@@ -19,13 +19,13 @@ python -m stockroom create-admin admin@example.com
 python -m uvicorn stockroom.api:create_app --factory --reload --log-config logging.json --no-access-log --no-proxy-headers
 ```
 
-The administrator command prompts for a password, not a command-line secret. Open [the API documentation](http://127.0.0.1:8000/docs). Log in through `/auth/login`, copy the returned access token, and paste it into the Swagger **Authorize** dialog. Use a separate account via `/auth/register` to exercise customer permissions. The default database is a local SQLite file. Do not expose this development server publicly.
+The administrator command prompts for a password, not a command-line secret. Open [the API documentation](http://127.0.0.1:8000/docs). Log in through `/auth/login`, copy the returned access token, and paste it into the Swagger **Authorize** dialog. Provision a separate account with `python -m stockroom create-customer customer@example.com` to exercise customer permissions. Open registration is off by default; for local development only, set `STOCKROOM_OPEN_REGISTRATION=1` before starting the API (PowerShell: `$env:STOCKROOM_OPEN_REGISTRATION="1"`). The default database is a local SQLite file. Do not expose this development server publicly.
 
 ## API
 
 | Method | Path | Access |
 |---|---|---|
-| POST | `/auth/register` | Public; returns 202 for valid new or existing customer emails |
+| POST | `/auth/register` | Disabled by default; opt-in development registration returns 202 for valid new or existing emails |
 | POST | `/auth/login` | Public; returns a one-hour bearer token |
 | GET | `/health/live` | Public; process liveness |
 | GET | `/health/ready` | Public; database connectivity |
@@ -39,7 +39,7 @@ The administrator command prompts for a password, not a command-line secret. Ope
 | GET | `/orders/{id}` | Owner or administrator |
 | POST | `/orders/{id}/cancel` | Owner or administrator |
 
-Register and log in with `{"email":"customer@example.com","password":"a-long-unique-password"}` (use a unique password in practice). Pass `Authorization: Bearer <token>` on protected requests. Create a product as admin with `{"sku":"SKU-1","name":"USB cable","stock":10}`. Then submit `{"sku":"SKU-1","quantity":3}` to `/orders` with `Idempotency-Key: reservation-1`. For multiple products, send `{"items":[{"sku":"SKU-1","quantity":3},{"sku":"SKU-2","quantity":1}]}`. Orders accept up to 50 distinct SKUs and normalize item ordering for retries. The first request returns 201; a matching retry returns 200 with the same order ID and its current status. Reusing the key with a different payload returns 409. Keys are scoped to accounts. An unsuccessful reservation does not retain its key. A cancelled order is not reactivated by retrying its original request.
+After provisioning an account (or enabling development registration), log in with `{"email":"customer@example.com","password":"a-long-unique-password"}` (use a unique password in practice). Pass `Authorization: Bearer <token>` on protected requests. Create a product as admin with `{"sku":"SKU-1","name":"USB cable","stock":10}`. Then submit `{"sku":"SKU-1","quantity":3}` to `/orders` with `Idempotency-Key: reservation-1`. For multiple products, send `{"items":[{"sku":"SKU-1","quantity":3},{"sku":"SKU-2","quantity":1}]}`. Orders accept up to 50 distinct SKUs and normalize item ordering for retries. The first request returns 201; a matching retry returns 200 with the same order ID and its current status. Reusing the key with a different payload returns 409. Keys are scoped to accounts. An unsuccessful reservation does not retain its key. A cancelled order is not reactivated by retrying its original request.
 
 ## Design
 
@@ -86,19 +86,33 @@ The model-based tests in `tests/test_properties.py` run three reproducible seeds
 
 Run only these focused checks with `python -m pytest -q tests/test_properties.py`.
 
-Set `TEST_POSTGRES_URL` to a dedicated PostgreSQL **test** database URL and install `.[test,postgres]` to run the same suite against PostgreSQL. Tests create and remove unique schemas; the test role needs permission to create schemas. CI defines two jobs: SQLite with quality checks, and PostgreSQL. Superseded runs are cancelled; feature branch pushes do not duplicate pull-request runs. The SQLite, PostgreSQL, Ruff and MyPy jobs passed in CI for version 0.4.0; check the current workflow for the latest revision. The constraints file pins the locally exercised dependency graph and separately pins PostgreSQL and Windows additions; it is not a hash-verified or platform-resolved lock.
+Set `TEST_POSTGRES_URL` to a dedicated PostgreSQL **test** database URL and install `.[test,postgres]` to run the same suite against PostgreSQL. Tests create and remove unique schemas; the test role needs permission to create schemas. CI defines two jobs: SQLite with quality checks, and PostgreSQL. Superseded runs are cancelled; feature branch pushes do not duplicate pull-request runs. The SQLite, PostgreSQL, Ruff and MyPy jobs passed in CI for version 0.5.0; check the current workflow for the latest revision. The constraints file pins the locally exercised dependency graph and separately pins PostgreSQL and Windows additions; it is not a hash-verified or platform-resolved lock.
 
 Run the quality checks after installing `.[test,quality]` with `-c constraints.txt`: `ruff check src tests` and `mypy src/stockroom`. Both are CI steps.
 
+## Performance checks
+
+The single-order and idempotent-replay queries join their bounded line collection (up to 50 items) in one SQL statement instead of loading it separately. Nonempty movement pages no longer perform a redundant product lookup; empty pages still distinguish unknown products from exhausted history. The tests assert the statement budget directly, excluding authentication, connection checks and transaction-control statements. Existing indexes cover movement pagination and due reservations; no new indexes or database tables are required.
+
+Run an optional local benchmark after installing `.[test]`:
+
+```sh
+python scripts/benchmark.py --requests 80 --workers 4
+```
+
+This creates a temporary SQLite database, authenticates once, and competes for stock with a bounded thread pool (maximum 200 requests and 8 workers). It verifies expected successes, inventory conflicts and final stock, then reports elapsed time, throughput, median and p95 latency. The temporary database is removed. No external traffic or service is required. This is an in-process contention benchmark, not a network or production-capacity test; wall-clock results depend on the machine and other workloads. It is not run automatically in CI.
+
 ## Operations and security boundaries
 
+- All HTTP request bodies are capped at 32 KiB before JSON validation, including streamed bodies. Normal responses and handled errors carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. A reverse proxy must also enforce body/header limits, read timeouts and connection limits; the application does not prevent slow-client or distributed denial-of-service attacks.
+- At most two password hash/verification operations run concurrently per API process; an operation waits up to two seconds and returns 503 with `Retry-After` if no slot is available. The limit preserves the existing Argon2 parameters and does not hold a database connection while waiting or hashing. Rate limits still count attempts rejected by this capacity guard. The cap is per process, not global. For a small deployment start with a single Uvicorn worker and set a measured edge concurrency limit.
 - Login and registration have independent fixed 60-second windows. Each peer can attempt 30 requests per window and each normalized email 10; all attempts count. A shared database upsert prevents concurrent workers from bypassing a counter. Rejected requests return 429 with `Retry-After`. These limits are basic abuse controls, not distributed denial-of-service protection. An attacker can intentionally exhaust another account's identifier budget. Behind a reverse proxy, configure Uvicorn's trusted proxy IPs explicitly; never trust arbitrary forwarded headers.
 - `python -m stockroom cleanup --limit 1000` deletes up to 1,000 expired sessions and up to 1,000 obsolete rate-limit counters per invocation, oldest first. Login also caps its expired-session cleanup. Schedule cleanup periodically (for example, every 15 minutes), and run more frequently if batches repeatedly hit the limit. No in-process scheduler is started by the API.
 - Inventory operations retry at most three times for known rollback-safe PostgreSQL serialization/deadlock errors or SQLite busy/locked errors, after rolling back. Ambiguous connection failures are not retried automatically. Clients should reuse the same idempotency key after uncertain reservation outcomes. Other database errors are sanitized and logged without SQL parameters.
 - Request logs contain a generated request ID, route template, method, status and duration, not request bodies, query strings, tokens or passwords. Use the supplied logging configuration and disable raw Uvicorn access logs. Health endpoints support process and database probes.
 - Revocation applies to requests authenticated after the logout commits; an already-authorized in-flight operation may complete. This is an explicit request-start authorization policy, not immediate cancellation of in-flight operations.
-- Email syntax is validated without DNS lookups, but mailbox ownership is not verified. Identical registration responses reduce direct account disclosure; registration followed by login can still reveal whether a newly chosen password worked. Public registration must not be exposed until mailbox verification or invitation-only provisioning is implemented.
+- Email syntax is validated without DNS lookups, but mailbox ownership is not verified. Identical registration responses reduce direct account disclosure; registration followed by login can still reveal whether a newly chosen password worked. Open registration is disabled by default. Provision accounts via the local CLI; never set `STOCKROOM_OPEN_REGISTRATION=1` in a public deployment without mailbox ownership verification and additional abuse controls.
 
 ## Scope and deployment limits
 
-Multi-product reservations, cancellation, customer registration, role authorization and migrations are implemented. Before public deployment, complete email verification and account recovery, configure TLS and trusted proxies, schedule cleanup, and verify PostgreSQL concurrency, dependency installation and CI checks. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Load testing and general-purpose asynchronous event delivery are not implemented yet. Reservation expiry requires an external scheduler.
+Multi-product reservations, cancellation, opt-in customer registration, local account provisioning, role authorization and migrations are implemented. Before public deployment, configure TLS and trusted proxies, schedule cleanup and reservation expiry, and verify CI on the release revision. Keep registration disabled for a provisioned-account deployment; mailbox verification and recovery are required before opening self-service registration. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Production network load testing and general-purpose asynchronous event delivery are not implemented.
