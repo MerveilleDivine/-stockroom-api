@@ -1,20 +1,25 @@
 name: Tests
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   sqlite:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
-      - run: pip install -c constraints.txt '.[test]'
+          python-version: '3.11'
+      - run: pip install -c constraints.txt '.[test,quality]'
       - run: python -m pytest -q
+      - run: ruff check src tests
+      - run: mypy src/stockroom
   postgres:
     runs-on: ubuntu-latest
     services:
@@ -38,13 +43,3 @@ jobs:
           python-version: '3.12'
       - run: pip install -c constraints.txt '.[test,postgres]'
       - run: python -m pytest -q
-  quality:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install -c constraints.txt '.[test,quality]'
-      - run: ruff check src tests
-      - run: mypy src/stockroom

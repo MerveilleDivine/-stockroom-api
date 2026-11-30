@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from stockroom.database import Base, connect
 from stockroom.migration import require_current_schema, upgrade
 from stockroom.models import Order, User
+from stockroom.service import cancel
 
 
 def test_migration_preserves_historical_stock_and_orders(database_url):
@@ -27,6 +28,14 @@ def test_migration_preserves_historical_stock_and_orders(database_url):
             owner = db.get(User, order.owner_id)
             assert owner.active is False
             assert db.scalar(text("SELECT stock FROM products WHERE sku='A'")) == 7
+            assert db.scalar(text("SELECT reserved_stock FROM products WHERE sku='A'")) == 3
+            assert db.scalar(text("SELECT delta FROM inventory_movements WHERE sku='A'")) == 7
+        with sessions() as db:
+            assert cancel(db, "old", None).status == "cancelled"
+        with sessions() as db:
+            assert db.scalar(text("SELECT stock FROM products WHERE sku='A'")) == 10
+            assert db.scalar(text("SELECT reserved_stock FROM products WHERE sku='A'")) == 0
+            assert db.scalar(text("SELECT SUM(delta) FROM inventory_movements WHERE sku='A'")) == 10
         with engine.connect() as conn:
             assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
         with pytest.raises(IntegrityError), engine.begin() as conn:

@@ -6,8 +6,8 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .models import Order, Product
-from .schemas import OrderCreate, ProductCreate
+from .models import Movement, Order, OrderItem, Product
+from .schemas import MultiOrderCreate, OrderCreate, ProductCreate
 
 
 class DomainError(Exception):
@@ -23,6 +23,8 @@ def create_product(db: Session, data: ProductCreate) -> Product:
     try:
         with db.begin():
             db.add(product)
+            db.flush()
+            db.add(Movement(sku=product.sku, kind="opening", delta=product.stock))
     except IntegrityError:
         if db.get(Product, data.sku) is not None:
             raise DomainError(409, "sku_exists") from None
@@ -51,47 +53,88 @@ def order_scope(order_id: str, owner_id: str | None):
     return filters
 
 
-def replay(order: Order, data: OrderCreate) -> tuple[Order, bool]:
-    if (order.sku, order.quantity) != (data.sku, data.quantity):
+def normalized_items(data: OrderCreate | MultiOrderCreate) -> list[tuple[str, int]]:
+    items = data.items if isinstance(data, MultiOrderCreate) else [data]
+    result = sorted((item.sku, item.quantity) for item in items)
+    if len({sku for sku, _ in result}) != len(result):
+        raise DomainError(422, "duplicate_sku")
+    return result
+
+
+def replay(order: Order, items: list[tuple[str, int]]) -> tuple[Order, bool]:
+    if [(item.sku, item.quantity) for item in order.items] != items:
         raise DomainError(409, "idempotency_conflict")
     return order, False
 
 
-def reserve(db: Session, data: OrderCreate, key: str, owner_id: str) -> tuple[Order, bool]:
+def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_id: str) -> tuple[Order, bool]:
+    items = normalized_items(data)
     lookup = select(Order).where(Order.owner_id == owner_id, Order.idempotency_key == key)
     try:
         with db.begin():
-            # Insert the unique request before changing inventory. A competing
-            # retry cannot reserve stock twice; both writes commit or roll back.
             existing = db.scalar(lookup)
             if existing is not None:
-                return replay(existing, data)
-            get_product(db, data.sku)
-            order = Order(id=str(uuid4()), owner_id=owner_id, idempotency_key=key, sku=data.sku,
-                          quantity=data.quantity, status="reserved")
+                return replay(existing, items)
+            # Flush the unique request before touching inventory. Every operation
+            # locks products in SKU order, preventing cyclic product lock waits.
+            order = Order(id=str(uuid4()), owner_id=owner_id, idempotency_key=key, status="reserved")
             db.add(order)
             db.flush()
-            result = db.execute(update(Product).where(
-                Product.sku == data.sku, Product.stock >= data.quantity
-            ).values(stock=Product.stock - data.quantity))
-            if cast(CursorResult, result).rowcount != 1:
-                raise DomainError(409, "insufficient_stock")
+            for sku, quantity in items:
+                result = db.execute(update(Product).where(
+                    Product.sku == sku, Product.stock >= quantity
+                ).values(stock=Product.stock - quantity, reserved_stock=Product.reserved_stock + quantity))
+                if cast(CursorResult, result).rowcount != 1:
+                    get_product(db, sku)
+                    raise DomainError(409, "insufficient_stock")
+            order.items = [OrderItem(sku=sku, quantity=quantity) for sku, quantity in items]
+            db.add_all(Movement(sku=sku, order_id=order.id, kind="reserve", delta=-quantity)
+                       for sku, quantity in items)
         return order, True
     except IntegrityError:
-        # The failed transaction is already rolled back by the context manager.
         existing = db.scalar(lookup)
         if existing is not None:
-            return replay(existing, data)
+            return replay(existing, items)
         raise
 
 
 def cancel(db: Session, order_id: str, owner_id: str | None) -> Order:
     with db.begin():
-        # Only the transaction that changes the status can restore inventory.
         changed = db.execute(update(Order).where(
             *order_scope(order_id, owner_id), Order.status == "reserved"
-        ).values(status="cancelled").returning(Order.sku, Order.quantity)).one_or_none()
+        ).values(status="cancelled").returning(Order.id)).scalar_one_or_none()
+        order = get_order(db, order_id, owner_id)
         if changed is not None:
-            db.execute(update(Product).where(Product.sku == changed.sku).values(
-                stock=Product.stock + changed.quantity))
-        return get_order(db, order_id, owner_id)
+            for item in order.items:
+                db.execute(update(Product).where(Product.sku == item.sku).values(
+                    stock=Product.stock + item.quantity, reserved_stock=Product.reserved_stock - item.quantity))
+                db.add(Movement(sku=item.sku, order_id=order.id, kind="cancel", delta=item.quantity))
+        return order
+
+
+def restock(db: Session, sku: str, quantity: int, key: str) -> tuple[Movement, bool]:
+    with db.begin():
+        # Serialize requests for a product before checking the idempotency key.
+        # SQLite has no row locks; a no-op write obtains its writer lock instead.
+        if db.get_bind().dialect.name == "sqlite":
+            db.execute(update(Product).where(Product.sku == sku).values(stock=Product.stock))
+        product = db.scalar(select(Product).where(Product.sku == sku).with_for_update(key_share=True))
+        if product is None:
+            raise DomainError(404, "product_not_found")
+        previous = db.scalar(select(Movement).where(Movement.sku == sku, Movement.request_key == key))
+        if previous is not None:
+            if previous.delta != quantity:
+                raise DomainError(409, "idempotency_conflict")
+            return previous, False
+        if product.stock + product.reserved_stock + quantity > 1_000_000:
+            raise DomainError(409, "stock_capacity_exceeded")
+        product.stock += quantity
+        movement = Movement(sku=sku, kind="restock", delta=quantity, request_key=key)
+        db.add(movement)
+    return movement, True
+
+
+def movements(db: Session, sku: str, after: int, limit: int) -> list[Movement]:
+    get_product(db, sku)
+    return list(db.scalars(select(Movement).where(Movement.sku == sku, Movement.id > after)
+                           .order_by(Movement.id).limit(limit)))

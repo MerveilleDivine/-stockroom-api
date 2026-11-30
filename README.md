@@ -33,11 +33,13 @@ The administrator command prompts for a password, not a command-line secret. Ope
 | POST | `/auth/logout` | Authenticated; revokes current token |
 | POST | `/products` | Administrator |
 | GET | `/products/{sku}` | Authenticated account |
+| POST | `/products/{sku}/restock` | Administrator; requires `Idempotency-Key` |
+| GET | `/products/{sku}/movements?after=0&limit=50` | Administrator; paginated movement history |
 | POST | `/orders` | Authenticated; reserve stock with `Idempotency-Key` |
 | GET | `/orders/{id}` | Owner or administrator |
 | POST | `/orders/{id}/cancel` | Owner or administrator |
 
-Register and log in with `{"email":"customer@example.com","password":"a-long-unique-password"}` (use a unique password in practice). Pass `Authorization: Bearer <token>` on protected requests. Create a product as admin with `{"sku":"SKU-1","name":"USB cable","stock":10}`. Then submit `{"sku":"SKU-1","quantity":3}` to `/orders` with `Idempotency-Key: reservation-1`. The first request returns 201; a matching retry returns 200 with the same order ID and its current status. Reusing the key with a different payload returns 409. Keys are scoped to accounts. An unsuccessful reservation does not retain its key. A cancelled order is not reactivated by retrying its original request.
+Register and log in with `{"email":"customer@example.com","password":"a-long-unique-password"}` (use a unique password in practice). Pass `Authorization: Bearer <token>` on protected requests. Create a product as admin with `{"sku":"SKU-1","name":"USB cable","stock":10}`. Then submit `{"sku":"SKU-1","quantity":3}` to `/orders` with `Idempotency-Key: reservation-1`. For multiple products, send `{"items":[{"sku":"SKU-1","quantity":3},{"sku":"SKU-2","quantity":1}]}`. Orders accept up to 50 distinct SKUs and normalize item ordering for retries. The first request returns 201; a matching retry returns 200 with the same order ID and its current status. Reusing the key with a different payload returns 409. Keys are scoped to accounts. An unsuccessful reservation does not retain its key. A cancelled order is not reactivated by retrying its original request.
 
 ## Design
 
@@ -48,11 +50,13 @@ Register and log in with `{"email":"customer@example.com","password":"a-long-uni
 - Passwords are hashed using Argon2id. Opaque random session tokens are stored as SHA-256 digests, expire after one hour and can be individually revoked. Login returns generic credential errors and validation errors do not echo raw input values. Password verification is outside the database transaction; an atomic credential-state check precedes session creation. Registration returns a generic 202 for valid new or existing emails, without replacing an existing password.
 - FastAPI handles HTTP concerns, the service module owns transactions and business rules, and SQLAlchemy models define persistence. Authentication uses a separate read-only session so it does not accidentally start the business transaction.
 
+Replenish inventory with `{"quantity": 10}` and an `Idempotency-Key` scoped to the product. Available plus reserved stock is capped at one million units per product, so cancellation always has capacity to restore reserved units. Reservation and cancellation acquire product locks in sorted SKU order and update all items atomically. Inventory movements are committed with their stock changes; the opening movement reflects the available stock at migration, not reconstructed historical events. Movement timestamps are UTC Unix seconds. History is cursor-paginated (maximum 100 rows per request). No background worker or additional service is required.
+
 ## Database migrations
 
 Alembic migrations are packaged with the application. Apply them explicitly before starting the API. Startup refuses an outdated or unversioned schema; it does not modify tables.
 
-The first revision creates inventory tables; the second introduces accounts and sessions; the third creates shared authentication rate-limit counters. Existing reservations in a **versioned** first-revision database retain their stock and status and are assigned to a disabled legacy account. Administrators may manage them, but ordinary customers cannot claim them. Destructive downgrades are intentionally unsupported; back up the database before migrating.
+The first revision creates inventory tables; the second introduces accounts and sessions; the third creates shared authentication rate-limit counters; the fourth normalizes order items, records reserved stock and initializes movement history. Existing reservations in a **versioned** first-revision database retain their stock and status and are assigned to a disabled legacy account. Administrators may manage them, but ordinary customers cannot claim them. Destructive downgrades are intentionally unsupported; back up the database before migrating.
 
 The original pre-Alembic (0.1) SQLite database is not automatically adopted: for disposable development data, use a new database file. If it contains important data, back it up and arrange a verified import or migration rather than stamping or deleting it blindly.
 
@@ -66,9 +70,9 @@ python -m pytest -q
 
 The suite exercises the real HTTP interface and database, including concurrent reservations, duplicate requests, cancellations, rollback, invalid input, role restrictions, cross-account isolation, session expiry/revocation, password hashing and migration preservation/schema parity. No external API or credentials are required for SQLite tests.
 
-Set `TEST_POSTGRES_URL` to a dedicated PostgreSQL **test** database URL and install `.[test,postgres]` to run the same suite against PostgreSQL. Tests create and remove unique schemas; the test role needs permission to create schemas. CI defines SQLite and PostgreSQL jobs and a quality job. PostgreSQL execution remains unverified locally. The constraints file pins the locally exercised dependency graph and separately pins PostgreSQL and Windows additions; it is not a hash-verified or platform-resolved lock.
+Set `TEST_POSTGRES_URL` to a dedicated PostgreSQL **test** database URL and install `.[test,postgres]` to run the same suite against PostgreSQL. Tests create and remove unique schemas; the test role needs permission to create schemas. CI defines two jobs: SQLite with quality checks, and PostgreSQL. Superseded runs are cancelled; feature branch pushes do not duplicate pull-request runs. PostgreSQL execution remains unverified locally. The constraints file pins the locally exercised dependency graph and separately pins PostgreSQL and Windows additions; it is not a hash-verified or platform-resolved lock.
 
-Run the quality checks after installing `.[test,quality]` with `-c constraints.txt`: `ruff check src tests` and `mypy src/stockroom`. Both are required CI steps; they were not executable in the local release environment.
+Run the quality checks after installing `.[test,quality]` with `-c constraints.txt`: `ruff check src tests` and `mypy src/stockroom`. Both are CI steps; they were not executable in the local release environment.
 
 ## Operations and security boundaries
 
@@ -81,4 +85,4 @@ Run the quality checks after installing `.[test,quality]` with `-c constraints.t
 
 ## Scope and deployment limits
 
-Single-product reservations, cancellation, customer registration, role authorization and migrations are implemented. Before public deployment, complete email verification and account recovery, configure TLS and trusted proxies, schedule cleanup, and verify PostgreSQL concurrency, dependency installation and CI checks. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Multi-product orders, inventory replenishment, audit events and load testing are not implemented yet.
+Multi-product reservations, cancellation, customer registration, role authorization and migrations are implemented. Before public deployment, complete email verification and account recovery, configure TLS and trusted proxies, schedule cleanup, and verify PostgreSQL concurrency, dependency installation and CI checks. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Load testing and background processing are not implemented yet.

@@ -25,10 +25,35 @@ class OrderCreate(Input):
     quantity: Quantity
 
 
-class OrderView(OrderCreate):
+class OrderItemView(OrderCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MultiOrderCreate(Input):
+    items: Annotated[list[OrderCreate], Field(min_length=1, max_length=50)]
+
+
+class OrderView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     status: Literal["reserved", "cancelled"]
+    items: list[OrderItemView]
+    sku: SKU | None = None
+    quantity: Quantity | None = None
+
+
+class Restock(Input):
+    quantity: Quantity
+
+
+class MovementView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    sku: SKU
+    order_id: str | None
+    kind: Literal["opening", "reserve", "cancel", "restock"]
+    delta: int
+    created_at: int
 
 
 class Credentials(Input):
