@@ -1,0 +1,44 @@
+import argparse
+import getpass
+import os
+
+from . import auth
+from .database import connect
+from .migration import require_current_schema, upgrade
+from .service import DomainError
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python -m stockroom")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("migrate", help="Apply versioned migrations")
+    commands.add_parser("cleanup", help="Remove expired sessions and old rate counters")
+    admin = commands.add_parser("create-admin", help="Provision an administrator locally")
+    admin.add_argument("email")
+    args = parser.parse_args()
+    engine, sessions = connect(os.getenv("DATABASE_URL", "sqlite:///stockroom.db"))
+    try:
+        if args.command == "migrate":
+            upgrade(engine)
+            print("Database migrations applied.")
+        elif args.command == "cleanup":
+            require_current_schema(engine)
+            with sessions() as db:
+                sessions_removed, counters_removed = auth.cleanup(db)
+            print(f"Removed {sessions_removed} sessions and {counters_removed} counters.")
+        else:
+            require_current_schema(engine)
+            password = getpass.getpass("Password (at least 12 characters): ")
+            if password != getpass.getpass("Confirm password: "):
+                parser.error("Passwords do not match")
+            with sessions() as db:
+                user = auth.create_user(db, args.email, password, role="admin")
+            print(f"Administrator created: {user.email}")
+    except DomainError as exc:
+        parser.error(exc.code)
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()

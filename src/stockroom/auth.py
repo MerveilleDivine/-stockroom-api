@@ -1,0 +1,117 @@
+import hashlib
+import secrets
+import time
+from dataclasses import dataclass
+from uuid import uuid4
+from typing import cast
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from email_validator import EmailNotValidError, validate_email
+from sqlalchemy import delete, select, update
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .models import AccessSession, AuthAttempt, User
+from .service import DomainError
+
+SESSION_SECONDS = 3600
+_hasher = PasswordHasher()
+# Equalize password-verification work for unknown accounts.
+_dummy_hash = _hasher.hash(secrets.token_urlsafe(32))
+
+
+@dataclass(frozen=True)
+class Principal:
+    id: str
+    email: str
+    role: str
+
+
+def normalize_email(email: str) -> str:
+    try:
+        # ASCII local parts are required; IDN domains are converted to ASCII.
+        normalized = validate_email(email.strip(), check_deliverability=False, allow_smtputf8=False)
+        result = normalized.ascii_email
+        if result is None or len(result) > 254:
+            raise ValueError('invalid email')
+        return result.lower()
+    except (EmailNotValidError, ValueError):
+        raise DomainError(422, 'invalid_email') from None
+
+
+def create_user(db: Session, email: str, password: str, role: str = "customer") -> User:
+    email = normalize_email(email)
+    if not 12 <= len(password) <= 128:
+        raise DomainError(422, "invalid_password")
+    if role not in {"admin", "customer"}:
+        raise ValueError("Invalid role")
+    user = User(id=str(uuid4()), email=email, password_hash=_hasher.hash(password), role=role, active=True)
+    try:
+        with db.begin():
+            db.add(user)
+    except IntegrityError:
+        if db.scalar(select(User.id).where(User.email == email)) is not None:
+            raise DomainError(409, "email_exists") from None
+        raise
+    return user
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def login(db: Session, email: str, password: str) -> str:
+    try:
+        email = normalize_email(email)
+    except DomainError:
+        email = ""
+    # Read a snapshot, release the connection, then perform expensive Argon2 work.
+    with db.begin():
+        row = db.execute(select(User.id, User.password_hash, User.active).where(User.email == email)).one_or_none()
+    password_hash = row.password_hash if row is not None and row.active else _dummy_hash
+    try:
+        valid = _hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        valid = False
+    if not valid or row is None or not row.active:
+        raise DomainError(401, 'invalid_credentials')
+    replacement = _hasher.hash(password) if _hasher.check_needs_rehash(password_hash) else password_hash
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with db.begin():
+        # Recheck credentials atomically; concurrent password/active changes win.
+        verified = db.scalar(update(User).where(User.id == row.id, User.active.is_(True),
+            User.password_hash == password_hash).values(password_hash=replacement).returning(User.id))
+        if verified is None:
+            raise DomainError(401, 'invalid_credentials')
+        db.execute(delete(AccessSession).where(AccessSession.user_id == row.id, AccessSession.expires_at <= now))
+        db.add(AccessSession(token_hash=token_hash(token), user_id=row.id, expires_at=now + SESSION_SECONDS))
+    return token
+
+
+def authenticate(db: Session, token: str) -> Principal:
+    if not token.isascii() or not 1 <= len(token) <= 128:
+        raise DomainError(401, "invalid_session")
+    user = db.scalar(select(User).join(AccessSession, AccessSession.user_id == User.id).where(
+        AccessSession.token_hash == token_hash(token), AccessSession.expires_at > int(time.time()), User.active.is_(True)
+    ))
+    if user is None:
+        raise DomainError(401, "invalid_session")
+    return Principal(user.id, user.email, user.role)
+
+
+def logout(db: Session, token: str) -> None:
+    with db.begin():
+        db.execute(delete(AccessSession).where(AccessSession.token_hash == token_hash(token)))
+
+
+def cleanup(db: Session, now: int | None = None) -> tuple[int, int]:
+    from .limits import WINDOW_SECONDS
+
+    cutoff = int(time.time()) if now is None else now
+    with db.begin():
+        sessions = db.execute(delete(AccessSession).where(AccessSession.expires_at <= cutoff))
+        counters = db.execute(delete(AuthAttempt).where(AuthAttempt.window_start <= cutoff - WINDOW_SECONDS))
+        return cast(CursorResult, sessions).rowcount, cast(CursorResult, counters).rowcount

@@ -1,0 +1,174 @@
+import json
+import logging
+import os
+import time
+from uuid import uuid4
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import text
+from sqlalchemy.engine import URL
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from . import auth, limits, service
+from .reliability import retryable, transact
+from .database import connect
+from .migration import require_current_schema
+from .schemas import Credentials, OrderCreate, OrderView, ProductCreate, ProductView, TokenView, UserView
+
+
+def create_app(database_url: str | URL | None = None) -> FastAPI:
+    engine, sessions = connect(database_url or os.getenv("DATABASE_URL", "sqlite:///stockroom.db"))
+    bearer = HTTPBearer(auto_error=False)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        try:
+            require_current_schema(engine)
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(title="Stockroom API", version="0.2.1", lifespan=lifespan)
+
+    logger = logging.getLogger('stockroom.requests')
+
+    @app.middleware('http')
+    async def request_log(request: Request, call_next):
+        started = time.monotonic()
+        request_id = str(uuid4())
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            response.headers['X-Request-ID'] = request_id
+            return response
+        finally:
+            route = request.scope.get('route')
+            logger.info(json.dumps({'event': 'http_request', 'request_id': request_id,
+                'method': request.method, 'route': getattr(route, 'path', 'unmatched'),
+                'status': status, 'duration_ms': round((time.monotonic() - started) * 1000, 2)}))
+
+    def session():
+        with sessions() as db:
+            yield db
+
+    def access_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
+        if credentials is None:
+            raise service.DomainError(401, "authentication_required")
+        return credentials.credentials
+
+    def principal(token: str = Depends(access_token)) -> auth.Principal:
+        # Authentication is read-only and uses a separate session, leaving the
+        # business transaction boundary entirely under service control.
+        with sessions() as db:
+            return auth.authenticate(db, token)
+
+    def admin(user: auth.Principal = Depends(principal)) -> auth.Principal:
+        if user.role != "admin":
+            raise service.DomainError(403, "forbidden")
+        return user
+
+    def owner_scope(user: auth.Principal) -> str | None:
+        return None if user.role == "admin" else user.id
+
+    @app.exception_handler(service.DomainError)
+    async def domain_error(_: Request, exc: service.DomainError):
+        headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else {}
+        if exc.retry_after is not None:
+            headers["Retry-After"] = str(exc.retry_after)
+        return JSONResponse(status_code=exc.status, content={"error": exc.code}, headers=headers)
+
+    @app.exception_handler(DBAPIError)
+    async def database_error(_: Request, exc: DBAPIError):
+        # Do not expose SQL, parameters or driver diagnostics.
+        if retryable(exc) or exc.connection_invalidated:
+            logger.warning('database_temporarily_unavailable')
+            return JSONResponse(status_code=503, content={'error': 'database_unavailable'}, headers={'Retry-After': '1'})
+        logger.error('database_operation_failed type=%s', type(exc).__name__)
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError):
+        # Never echo submitted credentials (or other raw inputs) in errors.
+        detail = [{"loc": error["loc"], "type": error["type"], "msg": error["msg"]}
+                  for error in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
+
+    @app.get('/health/live')
+    def live():
+        return {'status': 'ok'}
+
+    @app.get('/health/ready')
+    def ready(db: Session = Depends(session)):
+        try:
+            db.execute(text('SELECT 1'))
+        except DBAPIError:
+            logger.warning('readiness_database_unavailable')
+            return JSONResponse(status_code=503, content={'status': 'unavailable'})
+        return {'status': 'ok'}
+
+    @app.post("/auth/register", status_code=202)
+    def register(data: Credentials, request: Request, db: Session = Depends(session)):
+        email = auth.normalize_email(data.email)
+        limits.check(db, 'register', request.client.host if request.client else 'unknown', email)
+        try:
+            auth.create_user(db, email, data.password)
+        except service.DomainError as exc:
+            if exc.code != 'email_exists':
+                raise
+        return {'message': 'registration_processed'}
+
+    @app.post("/auth/login", response_model=TokenView)
+    def login(data: Credentials, request: Request, response: Response, db: Session = Depends(session)):
+        try:
+            identifier = auth.normalize_email(data.email)
+        except service.DomainError:
+            identifier = data.email
+        limits.check(db, 'login', request.client.host if request.client else 'unknown', identifier)
+        token = auth.login(db, data.email, data.password)
+        response.headers["Cache-Control"] = "no-store"
+        return TokenView(access_token=token, expires_in=auth.SESSION_SECONDS)
+
+    @app.get("/auth/me", response_model=UserView)
+    def me(user: auth.Principal = Depends(principal)):
+        return user
+
+    @app.post("/auth/logout", status_code=204)
+    def logout(token: str = Depends(access_token), _: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        auth.logout(db, token)
+        return Response(status_code=204)
+
+    @app.post("/products", response_model=ProductView, status_code=201)
+    def create_product(data: ProductCreate, _: auth.Principal = Depends(admin), db: Session = Depends(session)):
+        return transact(db, lambda: service.create_product(db, data))
+
+    @app.get("/products/{sku}", response_model=ProductView)
+    def get_product(sku: str, _: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        return service.get_product(db, sku)
+
+    @app.post("/orders", response_model=OrderView, status_code=201,
+              responses={200: {"model": OrderView, "description": "Existing reservation"}})
+    def reserve(data: OrderCreate, response: Response,
+                key: Annotated[str, Header(alias="Idempotency-Key", min_length=1,
+                                          max_length=128, pattern=r"^[!-~]+$")],
+                user: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        order, created = transact(db, lambda: service.reserve(db, data, key, user.id))
+        if not created:
+            response.status_code = 200
+        return order
+
+    @app.get("/orders/{order_id}", response_model=OrderView)
+    def get_order(order_id: str, user: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        return service.get_order(db, order_id, owner_scope(user))
+
+    @app.post("/orders/{order_id}/cancel", response_model=OrderView)
+    def cancel(order_id: str, user: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        return transact(db, lambda: service.cancel(db, order_id, owner_scope(user)))
+
+    return app
