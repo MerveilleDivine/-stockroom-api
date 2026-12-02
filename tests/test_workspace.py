@@ -90,14 +90,19 @@ def test_browser_admin_customer_workflow(browser_server):
                 expect(page.locator('body')).not_to_have_attribute('aria-busy','true')
 
             sign_in('admin@example.com')
+            expect(page.locator('#admin-nav')).to_be_visible()
+            page.locator('#admin-nav').click()
             expect(page.locator('#admin')).to_be_visible()
             for sku, name in [('A','Cable'),('B','<img src=x onerror=alert(1)>')]:
                 page.locator('#create [name=sku]').fill(sku)
                 page.locator('#create [name=name]').fill(name)
                 page.locator('#create [name=stock]').fill('5')
                 page.locator('#create button').click()
-                expect(page.locator('#catalog')).to_contain_text(name)
                 expect(page.locator('body')).not_to_have_attribute('aria-busy','true')
+                expect(page.locator('#notice')).to_have_text('Product created.')
+                page.locator('[data-view="inventory"]').click()
+                expect(page.locator('#catalog')).to_contain_text(name)
+                page.locator('#admin-nav').click()
             assert page.locator('#catalog img').count() == 0
             page.locator('#restock [name=sku]').fill('A')
             page.locator('#restock [name=quantity]').fill('2')
@@ -111,6 +116,7 @@ def test_browser_admin_customer_workflow(browser_server):
             sign_out()
             sign_in('customer@example.com')
             expect(page.locator('#admin')).to_be_hidden()
+            expect(page.locator('#admin-nav')).to_be_hidden()
             for sku in ['A','B']:
                 qty = page.get_by_role('spinbutton', name=f'Quantity for {sku}')
                 qty.fill('2')
@@ -146,6 +152,7 @@ def test_browser_admin_customer_workflow(browser_server):
             expect(page.locator('body')).not_to_have_attribute('aria-busy','true')
             sign_out()
             sign_in('other@example.com')
+            page.locator('[data-view="reservations"]').click()
             page.locator('#lookup [name=id]').fill(order_id)
             page.locator('#lookup button').click()
             expect(page.locator('#notice')).to_have_text('Reservation not found.')

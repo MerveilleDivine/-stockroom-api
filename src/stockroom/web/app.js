@@ -54,16 +54,32 @@ async function run(fn) {
 }
 function onSubmit(id, fn) { $(id).addEventListener('submit', event => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); run(() => fn(values)); }); }
 function onClick(id, fn) { $(id).addEventListener('click', () => run(fn)); }
+function showView(name) {
+  if (name === 'administration' && user?.role !== 'admin') return;
+  const views = {inventory:'inventory-view', reservations:'reservations-view', administration:'admin'};
+  for (const [view, id] of Object.entries(views)) $(id).hidden = view !== name;
+  for (const button of document.querySelectorAll('[data-view]')) {
+    if (button.dataset.view === name) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  $('breadcrumb').textContent = 'Workspace / ' + name[0].toUpperCase() + name.slice(1);
+}
+for (const button of document.querySelectorAll('[data-view]')) {
+  button.addEventListener('click', () => {
+    if (busy) { notice('Another operation is in progress.'); return; }
+    showView(button.dataset.view);
+  });
+}
 function resetSession() {
   token = null; user = null; cart.clear(); pending.clear(); productsAfter = ordersAfter = movementSku = ''; movementAfter = 0;
   for (const id of ['catalog','orders','order-detail','movements','cart']) $(id).replaceChildren();
   for (const id of ['login','lookup','create','restock','history']) $(id).reset();
-  $('signin').hidden = false; $('workspace').hidden = $('admin').hidden = $('logout').hidden = $('next-movements').hidden = true; $('identity').textContent = '';
+  $('signin').hidden = false; $('workspace').hidden = $('admin').hidden = $('admin-nav').hidden = $('logout').hidden = $('next-movements').hidden = true; $('identity').textContent = '';
 }
 onSubmit('login', async values => {
   const result = await api('/auth/login', {method:'POST', body:values}); token = result.access_token;
   try { user = await api('/auth/me'); } catch (error) { resetSession(); throw error; }
-  $('login').reset(); $('identity').textContent = `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin').hidden = user.role !== 'admin';
+  $('login').reset(); $('identity').textContent = `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin-nav').hidden = user.role !== 'admin'; showView('inventory');
   restorePending();
   await loadProducts(''); await loadOrders('');
 });
@@ -97,7 +113,7 @@ function renderCart() {
 }
 onClick('reserve', async () => {
   const items = [...cart].map(([sku, quantity]) => ({sku, quantity}));
-  const order = await mutation('reserve','/orders',{items}); cart.clear(); showOrder(order); notice('Reservation recorded.'); await loadProducts(''); await loadOrders('');
+  const order = await mutation('reserve','/orders',{items}); cart.clear(); showOrder(order); showView('reservations'); notice('Reservation recorded.'); await loadProducts(''); await loadOrders('');
 });
 function orderCard(order) {
   const card = element('article'); card.className = 'order'; card.append(element('strong', order.expired_at ? 'Expired' : order.status === 'reserved' ? 'Reserved' : 'Cancelled'), element('p',order.id), element('p',order.items.map(item => `${item.sku} × ${item.quantity}`).join(' · ')));
