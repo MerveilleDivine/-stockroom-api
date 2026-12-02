@@ -7,6 +7,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from .errors import DomainError
 from .models import Movement, Order, OrderItem, Product, User
 from .schemas import MultiOrderCreate, OrderCreate, ProductCreate
 
@@ -16,12 +17,6 @@ MAX_CUSTOMER_RESERVATIONS = 10
 MAX_CUSTOMER_RESERVED_UNITS = 1000
 
 
-class DomainError(Exception):
-    def __init__(self, status: int, code: str, retry_after: int | None = None):
-        self.status = status
-        self.code = code
-        self.retry_after = retry_after
-        super().__init__(code)
 
 
 def create_product(db: Session, data: ProductCreate) -> Product:

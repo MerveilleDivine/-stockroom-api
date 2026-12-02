@@ -7,7 +7,7 @@ from . import auth
 from .database import connect
 from .migration import require_current_schema, upgrade
 from .reconciliation import discrepancies, MAX_DISCREPANCIES
-from .service import DomainError
+from .errors import DomainError
 from .worker import expire_due, MAX_BATCH
 
 

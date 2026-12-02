@@ -70,7 +70,7 @@ def test_active_sessions_are_bounded(database, monkeypatch):
         assert auth.authenticate(db, tokens[-1]).role == 'admin'
 
 
-def test_customer_mutation_budget(client, database, monkeypatch):
+def test_customer_reservation_budget(client, database, monkeypatch):
     from stockroom import limits
 
     product(client, 20)
@@ -78,13 +78,15 @@ def test_customer_mutation_budget(client, database, monkeypatch):
         create_user(db, 'quota@example.com', 'test-password-long')
     token = client.post('/auth/login', json={'email': 'quota@example.com', 'password': 'test-password-long'}).json()['access_token']
     client.headers['Authorization'] = f'Bearer {token}'
-    monkeypatch.setattr(limits, 'CUSTOMER_MUTATION_LIMIT', 2)
+    monkeypatch.setattr(limits, 'CUSTOMER_RESERVATION_LIMIT', 2)
     monkeypatch.setattr(limits, 'WINDOW_SECONDS', 86400)
     first = order(client, 'first', quantity=1)
     assert first.status_code == 201
+    assert order(client, 'second', quantity=1).status_code == 201
+    assert order(client, 'third', quantity=1).status_code == 429
+    # Releasing inventory must remain possible when the reservation budget is exhausted.
     assert client.post('/orders/' + first.json()['id'] + '/cancel').status_code == 200
-    assert order(client, 'second', quantity=1).status_code == 429
-    assert stock(client) == 20
+    assert stock(client) == 19
 
 
 def test_reconciliation_detects_corruption_without_modifying_stock(client, database):

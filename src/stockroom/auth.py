@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import AccessSession, AuthAttempt, User
-from .service import DomainError
+from .errors import DomainError
 
 SESSION_SECONDS = 3600
 MAX_ACTIVE_SESSIONS = 5

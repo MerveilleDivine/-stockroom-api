@@ -21,13 +21,13 @@ jobs:
       - run: coverage report --show-missing
       - run: ruff check src tests
       - run: mypy src/stockroom
-      - name: Audit runtime dependencies
-        run: pipx run --spec pip-audit==2.9.0 pip-audit --local --skip-editable
       - run: pip install -c constraints.txt '.[browser]'
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest -q -m browser
         env:
           STOCKROOM_BROWSER_TESTS: "1"
+      - name: Audit pinned dependencies
+        run: pipx run --spec pip-audit==2.9.0 pip-audit --requirement constraints.txt --no-deps --disable-pip --strict
   postgres:
     runs-on: ubuntu-24.04
     env:

@@ -49,7 +49,7 @@ Create a product with `{"sku":"A","name":"Cable","stock":10}`. Reserve with `{"i
 - Conditional SQL updates prevent overselling. Multi-product reservations, cancellation and stock movement records commit atomically. Product locks use canonical SKU ordering.
 - Database constraints enforce nonnegative stock, capacity, valid states and unique request keys. Reservations support 50 distinct products; inventory capacity is one million units per product.
 - New reservations expire after 15 minutes. A bounded external task releases them; legacy reservations retain their status and can be cancelled by an admin.
-- Customer accounts are limited to 10 active reservations, 1,000 reserved units and 30 reservation/cancellation attempts per minute. Quota checks serialize new requests for the same account. Administrators are exempt from these customer limits. The limits mitigate abuse but do not guarantee fairness for scarce products.
+- Customer accounts are limited to 10 active reservations, 1,000 reserved units and 30 reservation attempts per minute; cancellation remains available when this budget is exhausted. Quota checks serialize new requests for the same account. Administrators are exempt from these customer limits. The limits mitigate abuse but do not guarantee fairness for scarce products.
 - Authentication uses Argon2id, hashed opaque session tokens, five retained active sessions per account and server-enforced roles. Password hashing occurs outside database transactions. A per-process semaphore bounds hashing to two operations.
 - The HTML/CSS/JavaScript workspace uses text-safe rendering and CSP. Tokens remain in memory; unresolved mutation keys and payloads are saved in account-scoped sessionStorage until a definitive response. Re-login or reload in the same tab recovers the request. Closing the tab may lose recovery state; check history before repeating uncertain writes.
 - Known rollback-safe database failures receive bounded retries. Ambiguous connection failures are not automatically retried. PostgreSQL uses five connections per process, no overflow and a five-second pool wait.
@@ -77,7 +77,7 @@ python -m playwright install --only-shell chromium
 STOCKROOM_BROWSER_TESTS=1 python -m pytest -q -m browser
 ```
 
-Set `$env:STOCKROOM_BROWSER_TESTS="1"` on PowerShell. CI runs two jobs, with backend checks before Chromium setup. No browser binaries or artifacts are committed. The dependency constraints pin versions but are not a hash-verified lock.
+Set `$env:STOCKROOM_BROWSER_TESTS="1"` on PowerShell. CI runs two jobs, with backend checks before Chromium setup. No browser binaries or artifacts are committed. The pinned dependency graph is audited with pip-audit after browser checks. The dependency constraints pin versions but are not a hash-verified lock.
 
 An opt-in in-process benchmark uses disposable SQLite data and a bounded thread pool:
 

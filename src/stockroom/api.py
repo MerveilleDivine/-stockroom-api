@@ -17,6 +17,7 @@ from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from . import auth, limits, service
+from .errors import DomainError
 from .reliability import retryable, transact
 from .database import connect
 from .migration import require_current_schema
@@ -64,7 +65,7 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     def access_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
         if credentials is None:
-            raise service.DomainError(401, "authentication_required")
+            raise DomainError(401, "authentication_required")
         return credentials.credentials
 
     def principal(token: str = Depends(access_token)) -> auth.Principal:
@@ -75,14 +76,14 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     def admin(user: auth.Principal = Depends(principal)) -> auth.Principal:
         if user.role != "admin":
-            raise service.DomainError(403, "forbidden")
+            raise DomainError(403, "forbidden")
         return user
 
     def owner_scope(user: auth.Principal) -> str | None:
         return None if user.role == "admin" else user.id
 
-    @app.exception_handler(service.DomainError)
-    async def domain_error(_: Request, exc: service.DomainError):
+    @app.exception_handler(DomainError)
+    async def domain_error(_: Request, exc: DomainError):
         headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else {}
         if exc.retry_after is not None:
             headers["Retry-After"] = str(exc.retry_after)
@@ -120,8 +121,8 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     @app.get("/assets/{name}", include_in_schema=False)
     def asset(name: str):
-        if name not in {"style.css", "app.js"}:
-            raise service.DomainError(404, "asset_not_found")
+        if name not in {"style.css", "app.js", "requests.js"}:
+            raise DomainError(404, "asset_not_found")
         return FileResponse(web / name)
 
     @app.get('/health/live')
@@ -140,12 +141,12 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
     @app.post("/auth/register", status_code=202)
     def register(data: Credentials, request: Request, db: Session = Depends(session)):
         if not registration_enabled:
-            raise service.DomainError(403, "registration_disabled")
+            raise DomainError(403, "registration_disabled")
         email = auth.normalize_email(data.email)
         limits.check(db, 'register', request.client.host if request.client else 'unknown', email)
         try:
             auth.create_user(db, email, data.password)
-        except service.DomainError as exc:
+        except DomainError as exc:
             if exc.code != 'email_exists':
                 raise
         return {'message': 'registration_processed'}
@@ -154,7 +155,7 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
     def login(data: Credentials, request: Request, response: Response, db: Session = Depends(session)):
         try:
             identifier = auth.normalize_email(data.email)
-        except service.DomainError:
+        except DomainError:
             identifier = data.email
         limits.check(db, 'login', request.client.host if request.client else 'unknown', identifier)
         token = auth.login(db, data.email, data.password)
@@ -208,7 +209,7 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
                                           max_length=128, pattern=r"^[!-~]+$")],
                 user: auth.Principal = Depends(principal), db: Session = Depends(session)):
         if user.role == "customer":
-            limits.check_customer_mutation(db, user.id)
+            limits.check_customer_reservation(db, user.id)
         order, created = transact(db, lambda: service.reserve(db, data, key, user.id))
         if not created:
             response.status_code = 200
@@ -226,8 +227,6 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     @app.post("/orders/{order_id}/cancel", response_model=OrderView, response_model_exclude_none=True)
     def cancel(order_id: str, user: auth.Principal = Depends(principal), db: Session = Depends(session)):
-        if user.role == "customer":
-            limits.check_customer_mutation(db, user.id)
         return transact(db, lambda: service.cancel(db, order_id, owner_scope(user)))
 
     app.add_middleware(RequestLimits)

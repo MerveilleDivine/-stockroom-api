@@ -16,7 +16,7 @@ def test_workspace_assets_and_csp(anonymous):
     assert "script-src 'self'" in page.headers['Content-Security-Policy']
     assert "frame-ancestors 'none'" in page.headers['Content-Security-Policy']
     assert page.headers['Cache-Control'] == 'no-store'
-    for path in ['/assets/style.css', '/assets/app.js']:
+    for path in ['/assets/style.css', '/assets/app.js', '/assets/requests.js']:
         assert anonymous.get(path).status_code == 200
     assert anonymous.get('/assets/index.html').status_code == 404
     assert anonymous.get('/products').status_code == 401

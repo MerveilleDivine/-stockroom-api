@@ -1,4 +1,4 @@
-'use strict';
+import { ApiError, createClient, readPending, writePending } from './requests.js';
 const $ = id => document.getElementById(id);
 const cart = new Map(), pending = new Map();
 let token = null, user = null, busy = false, productsAfter = '', ordersAfter = '', movementSku = '', movementAfter = 0;
@@ -6,34 +6,13 @@ let token = null, user = null, busy = false, productsAfter = '', ordersAfter = '
 function element(tag, value) { const el = document.createElement(tag); if (value !== undefined) el.textContent = value; return el; }
 function button(label, fn) { const el = element('button', label); el.type = 'button'; el.addEventListener('click', () => run(fn)); return el; }
 function notice(message, error = false) { $('notice').textContent = message; $('notice').hidden = !message; $('notice').classList.toggle('error', error); }
-const errors = {reservation_quota_exceeded:'Reservation limit reached. Cancel or wait for existing reservations to expire.', insufficient_stock:'Not enough stock to reserve these quantities.', authentication_required:'Please sign in again.', invalid_credentials:'Email or password is incorrect.', order_not_found:'Reservation not found.', product_not_found:'Product not found.', sku_exists:'That SKU already exists.', duplicate_sku:'A product can appear only once.', stock_capacity_exceeded:'Inventory capacity exceeded.', idempotency_conflict:'The request key was already used for different data.', forbidden:'You do not have permission for this action.'};
-class ApiError extends Error { constructor(status, code) { super(errors[code] || (status === 422 ? 'Check the submitted values.' : status === 429 ? 'Too many requests. Try again shortly.' : status >= 500 ? 'Service unavailable. Retry shortly.' : 'Request could not be completed.')); this.status = status; } }
-async function api(path, {method = 'GET', body, key} = {}) {
-  const headers = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (key) headers['Idempotency-Key'] = key;
-  let response;
-  try { response = await fetch(path, {method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache:'no-store', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(15000)}); }
-  catch { throw new Error('Connection interrupted. Retry the same action to check its outcome.'); }
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({}));
-    if (response.status === 401 && token) resetSession();
-    throw new ApiError(response.status, result.error);
-  }
-  return response.status === 204 ? null : response.json();
-}
-function pendingStorageKey() { return `stockroom.pending.${user.id}`; }
-function savePending() {
-  const key = pendingStorageKey();
-  if (pending.size) sessionStorage.setItem(key, JSON.stringify([...pending]));
-  else sessionStorage.removeItem(key);
-}
+const api = createClient(() => token, resetSession);
+function savePending() { writePending(user.id, pending); }
 function restorePending() {
   pending.clear();
-  const saved = sessionStorage.getItem(pendingStorageKey());
-  if (!saved) return;
-  for (const [name, entry] of JSON.parse(saved)) {
+  const saved = readPending(user.id);
+  if (!saved.length) return;
+  for (const [name, entry] of saved) {
     if (!['reserve','restock'].includes(name)) continue;
     pending.set(name, entry);
     const [path, body] = JSON.parse(entry.signature);

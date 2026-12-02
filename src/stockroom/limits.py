@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from .models import AuthAttempt
 from .reliability import transact
-from .service import DomainError
+from .errors import DomainError
 
 WINDOW_SECONDS = 60
 # Independent per-peer and per-identifier budgets; count all attempts, not only failures.
 PEER_LIMIT = 30
 IDENTIFIER_LIMIT = 10
-CUSTOMER_MUTATION_LIMIT = 30
+CUSTOMER_RESERVATION_LIMIT = 30
 
 
 def digest(value: str) -> str:
@@ -26,8 +26,8 @@ def check(db: Session, action: str, peer: str, email: str) -> None:
                         (f'{action}:email:{digest(email.strip().lower())}', IDENTIFIER_LIMIT)])
 
 
-def check_customer_mutation(db: Session, user_id: str) -> None:
-    consume_scopes(db, [(f'customer:mutation:{digest(user_id)}', CUSTOMER_MUTATION_LIMIT)])
+def check_customer_reservation(db: Session, user_id: str) -> None:
+    consume_scopes(db, [(f'customer:reservation:{digest(user_id)}', CUSTOMER_RESERVATION_LIMIT)])
 
 
 def consume_scopes(db: Session, scopes: list[tuple[str, int]]) -> None:
