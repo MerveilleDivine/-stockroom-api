@@ -53,3 +53,52 @@ def test_slow_body_times_out(monkeypatch):
         assert messages[0]['status'] == 408
 
     asyncio.run(run())
+
+
+def test_active_sessions_are_bounded(database, monkeypatch):
+    from stockroom import auth
+    from sqlalchemy import func, select
+    from stockroom.models import AccessSession
+
+    monkeypatch.setattr(auth, 'MAX_ACTIVE_SESSIONS', 2)
+    tokens = []
+    for _ in range(3):
+        with database() as db:
+            tokens.append(auth.login(db, 'admin@example.com', 'test-password-long'))
+    with database() as db:
+        assert db.scalar(select(func.count()).select_from(AccessSession)) == 2
+        assert auth.authenticate(db, tokens[-1]).role == 'admin'
+
+
+def test_customer_mutation_budget(client, database, monkeypatch):
+    from stockroom import limits
+
+    product(client, 20)
+    with database() as db:
+        create_user(db, 'quota@example.com', 'test-password-long')
+    token = client.post('/auth/login', json={'email': 'quota@example.com', 'password': 'test-password-long'}).json()['access_token']
+    client.headers['Authorization'] = f'Bearer {token}'
+    monkeypatch.setattr(limits, 'CUSTOMER_MUTATION_LIMIT', 2)
+    monkeypatch.setattr(limits, 'WINDOW_SECONDS', 86400)
+    first = order(client, 'first', quantity=1)
+    assert first.status_code == 201
+    assert client.post('/orders/' + first.json()['id'] + '/cancel').status_code == 200
+    assert order(client, 'second', quantity=1).status_code == 429
+    assert stock(client) == 20
+
+
+def test_reconciliation_detects_corruption_without_modifying_stock(client, database):
+    from sqlalchemy import update
+    from stockroom.models import Product
+    from stockroom.reconciliation import discrepancies
+
+    product(client, 20)
+    assert order(client, quantity=3).status_code == 201
+    with database() as db:
+        assert discrepancies(db) == []
+    with database() as db, db.begin():
+        db.execute(update(Product).values(stock=16, reserved_stock=2))
+    with database() as db:
+        assert discrepancies(db) == [{'sku': 'SKU-1', 'stock': 16, 'reserved_stock': 2,
+                                     'ledger_stock': 17, 'active_reserved': 3}]
+    assert stock(client) == 16

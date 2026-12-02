@@ -207,6 +207,8 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
                 key: Annotated[str, Header(alias="Idempotency-Key", min_length=1,
                                           max_length=128, pattern=r"^[!-~]+$")],
                 user: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        if user.role == "customer":
+            limits.check_customer_mutation(db, user.id)
         order, created = transact(db, lambda: service.reserve(db, data, key, user.id))
         if not created:
             response.status_code = 200
@@ -224,6 +226,8 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     @app.post("/orders/{order_id}/cancel", response_model=OrderView, response_model_exclude_none=True)
     def cancel(order_id: str, user: auth.Principal = Depends(principal), db: Session = Depends(session)):
+        if user.role == "customer":
+            limits.check_customer_mutation(db, user.id)
         return transact(db, lambda: service.cancel(db, order_id, owner_scope(user)))
 
     app.add_middleware(RequestLimits)

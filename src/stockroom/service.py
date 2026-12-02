@@ -93,10 +93,9 @@ def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_i
             if existing is not None:
                 return replay(existing, items)
             if role == "customer":
-                active = select(Order.id).where(Order.owner_id == owner_id, Order.status == "reserved")
-                count = db.scalar(select(func.count()).select_from(active.subquery())) or 0
-                units = db.scalar(select(func.coalesce(func.sum(OrderItem.quantity), 0))
-                                  .where(OrderItem.order_id.in_(active))) or 0
+                count, units = db.execute(select(func.count(func.distinct(Order.id)),
+                    func.coalesce(func.sum(OrderItem.quantity), 0)).join(OrderItem, OrderItem.order_id == Order.id)
+                    .where(Order.owner_id == owner_id, Order.status == "reserved")).one()
                 if count >= MAX_CUSTOMER_RESERVATIONS or units + sum(q for _, q in items) > MAX_CUSTOMER_RESERVED_UNITS:
                     raise DomainError(409, "reservation_quota_exceeded")
             # Flush the unique request before touching inventory. Every operation

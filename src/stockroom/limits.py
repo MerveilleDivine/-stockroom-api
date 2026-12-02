@@ -14,16 +14,25 @@ WINDOW_SECONDS = 60
 # Independent per-peer and per-identifier budgets; count all attempts, not only failures.
 PEER_LIMIT = 30
 IDENTIFIER_LIMIT = 10
+CUSTOMER_MUTATION_LIMIT = 30
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def check(db: Session, action: str, peer: str, email: str) -> None:
+    consume_scopes(db, [(f'{action}:peer:{digest(peer)}', PEER_LIMIT),
+                        (f'{action}:email:{digest(email.strip().lower())}', IDENTIFIER_LIMIT)])
+
+
+def check_customer_mutation(db: Session, user_id: str) -> None:
+    consume_scopes(db, [(f'customer:mutation:{digest(user_id)}', CUSTOMER_MUTATION_LIMIT)])
+
+
+def consume_scopes(db: Session, scopes: list[tuple[str, int]]) -> None:
     now = int(time.time())
     window = now - now % WINDOW_SECONDS
-    def digest(value: str) -> str:
-        return hashlib.sha256(value.encode()).hexdigest()
-
-    scopes = [(f'{action}:peer:{digest(peer)}', PEER_LIMIT),
-              (f'{action}:email:{digest(email.strip().lower())}', IDENTIFIER_LIMIT)]
     insert = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
 
     def consume() -> bool:

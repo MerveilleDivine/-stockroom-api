@@ -13,7 +13,7 @@ dependencies = ["fastapi>=0.115,<1", "sqlalchemy>=2.0,<2.1", "uvicorn>=0.30,<1",
 test = ["pytest>=8,<10", "httpx>=0.27,<1"]
 postgres = ["psycopg[binary]>=3.2,<4"]
 browser = ["playwright==1.57.0"]
-quality = ["ruff==0.11.13", "mypy==1.16.1"]
+quality = ["ruff==0.11.13", "mypy==1.16.1", "coverage==7.13.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

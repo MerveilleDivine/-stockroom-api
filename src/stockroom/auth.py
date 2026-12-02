@@ -19,6 +19,7 @@ from .models import AccessSession, AuthAttempt, User
 from .service import DomainError
 
 SESSION_SECONDS = 3600
+MAX_ACTIVE_SESSIONS = 5
 CLEANUP_LIMIT = 1000
 HASH_CONCURRENCY = 2
 HASH_WAIT_SECONDS = 2
@@ -112,6 +113,12 @@ def login(db: Session, email: str, password: str) -> str:
             AccessSession.user_id == row.id, AccessSession.expires_at <= now
         ).order_by(AccessSession.expires_at, AccessSession.token_hash).limit(CLEANUP_LIMIT)
         db.execute(delete(AccessSession).where(AccessSession.token_hash.in_(expired)))
+        # The credential-state UPDATE above locks this user until commit.
+        # Keep the newest sessions; remove excess tokens before adding another.
+        excess = select(AccessSession.token_hash).where(
+            AccessSession.user_id == row.id
+        ).order_by(AccessSession.expires_at.desc(), AccessSession.token_hash).offset(MAX_ACTIVE_SESSIONS - 1)
+        db.execute(delete(AccessSession).where(AccessSession.token_hash.in_(excess)))
         db.add(AccessSession(token_hash=token_hash(token), user_id=row.id, expires_at=now + SESSION_SECONDS))
     return token
 

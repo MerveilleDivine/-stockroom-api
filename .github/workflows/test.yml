@@ -17,9 +17,12 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -c constraints.txt '.[test,quality]'
-      - run: python -m pytest -q -m 'not browser'
+      - run: coverage run --source=stockroom -m pytest -q -m 'not browser'
+      - run: coverage report --show-missing
       - run: ruff check src tests
       - run: mypy src/stockroom
+      - name: Audit runtime dependencies
+        run: pipx run --spec pip-audit==2.9.0 pip-audit --local --skip-editable
       - run: pip install -c constraints.txt '.[browser]'
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest -q -m browser

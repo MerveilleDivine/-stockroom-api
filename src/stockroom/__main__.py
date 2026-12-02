@@ -1,10 +1,12 @@
 import argparse
 import getpass
+import json
 import os
 
 from . import auth
 from .database import connect
 from .migration import require_current_schema, upgrade
+from .reconciliation import discrepancies, MAX_DISCREPANCIES
 from .service import DomainError
 from .worker import expire_due, MAX_BATCH
 
@@ -13,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(prog="python -m stockroom")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="Apply versioned migrations")
+    commands.add_parser("reconcile", help="Check inventory balances without changing data")
     cleanup = commands.add_parser("cleanup", help="Remove a bounded batch of expired sessions and old rate counters")
     cleanup.add_argument("--limit", type=int, default=auth.CLEANUP_LIMIT, choices=range(1, auth.CLEANUP_LIMIT + 1), metavar="1-1000")
     expiry = commands.add_parser("expire-reservations", help="Release a bounded batch of overdue reservations")
@@ -27,6 +30,13 @@ def main():
         if args.command == "migrate":
             upgrade(engine)
             print("Database migrations applied.")
+        elif args.command == "reconcile":
+            require_current_schema(engine)
+            with sessions() as db:
+                issues = discrepancies(db)
+            print(json.dumps({"discrepancies": issues, "limit": MAX_DISCREPANCIES}))
+            if issues:
+                raise SystemExit(1)
         elif args.command == "cleanup":
             require_current_schema(engine)
             with sessions() as db:
