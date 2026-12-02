@@ -9,6 +9,11 @@ class Base(DeclarativeBase):
 
 def connect(url: str | URL):
     engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
+    if engine.dialect.name == "postgresql":
+        engine.dispose()
+        engine = create_engine(url, pool_pre_ping=True, hide_parameters=True,
+                               pool_size=5, max_overflow=0, pool_timeout=5,
+                               pool_recycle=900)
     if engine.dialect.name == "sqlite":
         @event.listens_for(engine, "connect")
         def configure_sqlite(connection, _):

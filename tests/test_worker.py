@@ -58,3 +58,24 @@ def test_workers_and_manual_cancel_race(client, database):
     with database() as db:
         assert [(p.stock, p.reserved_stock) for p in db.scalars(select(Product))] == [(10, 0), (10, 0)]
         assert len(list(db.scalars(select(Movement).where(Movement.kind == 'cancel')))) == 2
+
+
+def test_failed_expiry_does_not_block_other_orders(client, database, monkeypatch):
+    from stockroom import worker
+
+    setup_products(client)
+    orders = [reserve(client, str(i)) for i in range(2)]
+    bad = orders[0]['id']
+    real_expire = worker.expire
+
+    def fail_one(db, order_id, now):
+        if order_id == bad:
+            raise RuntimeError('injected failure')
+        return real_expire(db, order_id, now)
+
+    monkeypatch.setattr(worker, 'expire', fail_one)
+    with pytest.raises(worker.ExpiryBatchError) as error:
+        expire_due(database, now=max(o['expires_at'] for o in orders))
+    assert (error.value.completed, error.value.failed) == (1, 1)
+    assert client.get('/orders/' + bad).json()['status'] == 'reserved'
+    assert client.get('/orders/' + orders[1]['id']).json()['status'] == 'cancelled'

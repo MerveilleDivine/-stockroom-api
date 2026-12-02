@@ -6,7 +6,7 @@ let token = null, user = null, busy = false, productsAfter = '', ordersAfter = '
 function element(tag, value) { const el = document.createElement(tag); if (value !== undefined) el.textContent = value; return el; }
 function button(label, fn) { const el = element('button', label); el.type = 'button'; el.addEventListener('click', () => run(fn)); return el; }
 function notice(message, error = false) { $('notice').textContent = message; $('notice').hidden = !message; $('notice').classList.toggle('error', error); }
-const errors = {insufficient_stock:'Not enough stock to reserve these quantities.', authentication_required:'Please sign in again.', invalid_credentials:'Email or password is incorrect.', order_not_found:'Reservation not found.', product_not_found:'Product not found.', sku_exists:'That SKU already exists.', duplicate_sku:'A product can appear only once.', stock_capacity_exceeded:'Inventory capacity exceeded.', idempotency_conflict:'The request key was already used for different data.', forbidden:'You do not have permission for this action.'};
+const errors = {reservation_quota_exceeded:'Reservation limit reached. Cancel or wait for existing reservations to expire.', insufficient_stock:'Not enough stock to reserve these quantities.', authentication_required:'Please sign in again.', invalid_credentials:'Email or password is incorrect.', order_not_found:'Reservation not found.', product_not_found:'Product not found.', sku_exists:'That SKU already exists.', duplicate_sku:'A product can appear only once.', stock_capacity_exceeded:'Inventory capacity exceeded.', idempotency_conflict:'The request key was already used for different data.', forbidden:'You do not have permission for this action.'};
 class ApiError extends Error { constructor(status, code) { super(errors[code] || (status === 422 ? 'Check the submitted values.' : status === 429 ? 'Too many requests. Try again shortly.' : status >= 500 ? 'Service unavailable. Retry shortly.' : 'Request could not be completed.')); this.status = status; } }
 async function api(path, {method = 'GET', body, key} = {}) {
   const headers = {};
@@ -23,17 +23,52 @@ async function api(path, {method = 'GET', body, key} = {}) {
   }
   return response.status === 204 ? null : response.json();
 }
+function pendingStorageKey() { return `stockroom.pending.${user.id}`; }
+function savePending() {
+  const key = pendingStorageKey();
+  if (pending.size) sessionStorage.setItem(key, JSON.stringify([...pending]));
+  else sessionStorage.removeItem(key);
+}
+function restorePending() {
+  pending.clear();
+  const saved = sessionStorage.getItem(pendingStorageKey());
+  if (!saved) return;
+  for (const [name, entry] of JSON.parse(saved)) {
+    if (!['reserve','restock'].includes(name)) continue;
+    pending.set(name, entry);
+    const [path, body] = JSON.parse(entry.signature);
+    if (name === 'reserve') for (const item of body.items) cart.set(item.sku, item.quantity);
+    if (name === 'restock') {
+      $('restock').elements.sku.value = decodeURIComponent(path.split('/')[2]);
+      $('restock').elements.quantity.value = body.quantity;
+    }
+  }
+  notice('An unfinished request was restored. Retry it to check its outcome.');
+}
 async function mutation(name, path, body) {
   // Retain a request key across ambiguous outcomes; never silently issue a second mutation.
   const signature = JSON.stringify([path, body]);
   let entry = pending.get(name);
   if (entry && entry.signature !== signature) throw new Error('Retry the previous request with its original values before changing it.');
   if (!entry) { entry = {signature, key:crypto.randomUUID()}; pending.set(name, entry); }
-  try { const result = await api(path, {method:'POST', body, key:entry.key}); pending.delete(name); return result; }
-  catch (error) { if (error instanceof ApiError && error.status < 500 && error.status !== 429) pending.delete(name); throw error; }
+  // Persist before sending. If storage is unavailable, do not risk an ambiguous write.
+  savePending();
+  try {
+    const result = await api(path, {method:'POST', body, key:entry.key});
+    pending.delete(name);
+    try { savePending(); } catch (error) { pending.set(name, entry); throw error; }
+    return result;
+  } catch (error) {
+    // An expired session must never discard an earlier ambiguous mutation.
+    if (user && error instanceof ApiError && [400,404,409,422].includes(error.status)) {
+      pending.delete(name);
+      try { savePending(); } catch (storageError) { pending.set(name, entry); throw storageError; }
+    }
+    throw error;
+  }
 }
 async function run(fn) {
-  if (busy) return;
+  if (busy) { notice('Another operation is in progress.'); return; }
   busy = true; notice(''); document.body.setAttribute('aria-busy','true');
   try { await fn(); } catch (error) { notice(error.message || 'Unexpected error.', true); }
   finally { busy = false; document.body.removeAttribute('aria-busy'); renderCart(); }
@@ -50,9 +85,10 @@ onSubmit('login', async values => {
   const result = await api('/auth/login', {method:'POST', body:values}); token = result.access_token;
   try { user = await api('/auth/me'); } catch (error) { resetSession(); throw error; }
   $('login').reset(); $('identity').textContent = `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin').hidden = user.role !== 'admin';
+  restorePending();
   await loadProducts(''); await loadOrders('');
 });
-onClick('logout', async () => { if (pending.size) throw new Error('Resolve the pending request before signing out.'); await api('/auth/logout', {method:'POST'}); resetSession(); notice('Signed out.'); });
+onClick('logout', async () => { await api('/auth/logout', {method:'POST'}); resetSession(); notice('Signed out.'); });
 async function loadProducts(after = '') {
   const products = await api(`/products?limit=20&after=${encodeURIComponent(after)}`);
   const rows = [];

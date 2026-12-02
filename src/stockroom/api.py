@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.engine import URL
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from . import auth, limits, service
@@ -96,6 +96,11 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
             return JSONResponse(status_code=503, content={'error': 'database_unavailable'}, headers={'Retry-After': '1'})
         logger.error('database_operation_failed type=%s', type(exc).__name__)
         return JSONResponse(status_code=500, content={'error': 'internal_error'})
+
+    @app.exception_handler(PoolTimeout)
+    async def pool_timeout(_: Request, exc: PoolTimeout):
+        logger.warning('database_pool_exhausted')
+        return JSONResponse(status_code=503, content={'error': 'database_unavailable'}, headers={'Retry-After': '1'})
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError):

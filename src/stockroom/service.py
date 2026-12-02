@@ -2,16 +2,18 @@ from time import time
 from uuid import uuid4
 from typing import cast
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from .models import Movement, Order, OrderItem, Product
+from .models import Movement, Order, OrderItem, Product, User
 from .schemas import MultiOrderCreate, OrderCreate, ProductCreate
 
 
 RESERVATION_SECONDS = 15 * 60
+MAX_CUSTOMER_RESERVATIONS = 10
+MAX_CUSTOMER_RESERVED_UNITS = 1000
 
 
 class DomainError(Exception):
@@ -81,6 +83,22 @@ def reserve(db: Session, data: OrderCreate | MultiOrderCreate, key: str, owner_i
             existing = db.scalars(lookup).unique().one_or_none()
             if existing is not None:
                 return replay(existing, items)
+            # Serialize new reservations per customer before checking quotas.
+            # The existing-key fast path above does not consume quota.
+            role = db.scalar(update(User).where(User.id == owner_id, User.active.is_(True))
+                             .values(active=User.active).returning(User.role))
+            if role is None:
+                raise DomainError(401, "invalid_session")
+            existing = db.scalars(lookup).unique().one_or_none()
+            if existing is not None:
+                return replay(existing, items)
+            if role == "customer":
+                active = select(Order.id).where(Order.owner_id == owner_id, Order.status == "reserved")
+                count = db.scalar(select(func.count()).select_from(active.subquery())) or 0
+                units = db.scalar(select(func.coalesce(func.sum(OrderItem.quantity), 0))
+                                  .where(OrderItem.order_id.in_(active))) or 0
+                if count >= MAX_CUSTOMER_RESERVATIONS or units + sum(q for _, q in items) > MAX_CUSTOMER_RESERVED_UNITS:
+                    raise DomainError(409, "reservation_quota_exceeded")
             # Flush the unique request before touching inventory. Every operation
             # locks products in SKU order, preventing cyclic product lock waits.
             order = Order(id=str(uuid4()), owner_id=owner_id, idempotency_key=key, status="reserved",

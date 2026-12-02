@@ -1,9 +1,12 @@
 """Bound request buffering before validation or database work."""
+import asyncio
+
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_BODY_BYTES = 32 * 1024
+BODY_TIMEOUT_SECONDS = 10
 
 
 class RequestLimits:
@@ -39,17 +42,22 @@ class RequestLimits:
         # All current routes use small JSON or empty bodies. Buffer at most the
         # configured limit, including requests without Content-Length.
         body = bytearray()
-        while True:
-            message = await receive()
-            if message['type'] == 'http.disconnect':
-                return
-            chunk = message.get('body', b'')
-            if len(body) + len(chunk) > MAX_BODY_BYTES:
-                await reject(413, 'request_too_large')
-                return
-            body.extend(chunk)
-            if not message.get('more_body', False):
-                break
+        try:
+            async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
+                while True:
+                    message = await receive()
+                    if message['type'] == 'http.disconnect':
+                        return
+                    chunk = message.get('body', b'')
+                    if len(body) + len(chunk) > MAX_BODY_BYTES:
+                        await reject(413, 'request_too_large')
+                        return
+                    body.extend(chunk)
+                    if not message.get('more_body', False):
+                        break
+        except TimeoutError:
+            await reject(408, 'request_timeout')
+            return
         buffered = bytes(body)
         del body
         delivered = False
