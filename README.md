@@ -1,10 +1,10 @@
 # Stockroom API
 
-A Python service for reserving inventory without overselling, even when multiple clients submit orders at the same time. It handles retries, cancellations, account ownership and revocable login sessions.
+A Python inventory reservation system with transactional stock updates, retry-safe requests, role-based access and automated testing. A single FastAPI service serves the browser workspace and REST API; SQLite is supported locally and PostgreSQL for deployment.
 
 ## Run locally
 
-Requires Python 3.11+ and SQLite 3.35+ (included with typical current Python builds).
+Requires Python 3.11+ and SQLite 3.35+.
 
 ```sh
 python -m venv .venv
@@ -16,69 +16,93 @@ Activate with `.venv\Scripts\activate` on Windows or `source .venv/bin/activate`
 python -m pip install -c constraints.txt -e ".[test]"
 python -m stockroom migrate
 python -m stockroom create-admin admin@example.com
-python -m uvicorn stockroom.api:create_app --factory --reload --log-config logging.json --no-access-log --no-proxy-headers
+python -m stockroom create-customer customer@example.com
+python -m uvicorn stockroom.api:create_app --factory --log-config logging.json --no-access-log --no-proxy-headers
 ```
 
-The administrator command prompts for a password, not a command-line secret. Open [the API documentation](http://127.0.0.1:8000/docs). Log in through `/auth/login`, copy the returned access token, and paste it into the Swagger **Authorize** dialog. Use a separate account via `/auth/register` to exercise customer permissions. The default database is a local SQLite file. Do not expose this development server publicly.
+Passwords are requested interactively. Open [the workspace](http://127.0.0.1:8000/) or [API documentation](http://127.0.0.1:8000/docs). The default database is a local SQLite file. Do not expose this development server publicly.
 
 ## API
 
 | Method | Path | Access |
 |---|---|---|
-| POST | `/auth/register` | Public; returns 202 for valid new or existing customer emails |
-| POST | `/auth/login` | Public; returns a one-hour bearer token |
-| GET | `/health/live` | Public; process liveness |
-| GET | `/health/ready` | Public; database connectivity |
-| GET | `/auth/me` | Authenticated account |
-| POST | `/auth/logout` | Authenticated; revokes current token |
-| POST | `/products` | Administrator |
-| GET | `/products/{sku}` | Authenticated account |
-| POST | `/orders` | Authenticated; reserve stock with `Idempotency-Key` |
-| GET | `/orders/{id}` | Owner or administrator |
-| POST | `/orders/{id}/cancel` | Owner or administrator |
+| POST | /auth/login | Public; one-hour token |
+| GET | /auth/me | Authenticated |
+| POST | /auth/logout | Authenticated |
+| GET | /products | Authenticated; SKU cursor |
+| GET | /products/{sku} | Authenticated |
+| POST | /products | Admin |
+| POST | /products/{sku}/restock | Admin; idempotency key |
+| GET | /products/{sku}/movements | Admin; cursor |
+| POST | /orders | Authenticated; idempotency key |
+| GET | /orders | Own reservations; ID cursor |
+| GET | /orders/{id} | Owner or admin |
+| POST | /orders/{id}/cancel | Owner or admin |
+| GET | /health/live, /health/ready | Public |
 
-Register and log in with `{"email":"customer@example.com","password":"a-long-unique-password"}` (use a unique password in practice). Pass `Authorization: Bearer <token>` on protected requests. Create a product as admin with `{"sku":"SKU-1","name":"USB cable","stock":10}`. Then submit `{"sku":"SKU-1","quantity":3}` to `/orders` with `Idempotency-Key: reservation-1`. The first request returns 201; a matching retry returns 200 with the same order ID and its current status. Reusing the key with a different payload returns 409. Keys are scoped to accounts. An unsuccessful reservation does not retain its key. A cancelled order is not reactivated by retrying its original request.
+Self-registration (`POST /auth/register`) is disabled by default; enable with `STOCKROOM_OPEN_REGISTRATION=1` for local development only. Login through the workspace or Swagger and use the returned bearer token for API calls.
 
-## Design
+Create a product with `{"sku":"A","name":"Cable","stock":10}`. Reserve with `{"items":[{"sku":"A","quantity":2}]}` and an `Idempotency-Key` header. The first request returns 201; a matching retry returns 200 with the same order ID and current status. Conflicting reuse returns 409. Replenishment takes `{"quantity":10}` and its own key. Cancellation is safe to repeat.
 
-- A unique database constraint enforces request-key uniqueness per account. The order and stock change are in a single transaction.
-- Stock is decremented with a conditional SQL update, not a read-modify-write sequence. The predicate is `stock >= quantity`; zero updated rows means insufficient stock.
-- Cancellation uses a conditional status transition and restores stock in the same transaction. A second cancellation cannot restore stock twice.
-- Database checks reject negative inventory, invalid order states, and non-positive quantities. Order ownership is enforced in the read and update predicates; unauthorized users receive 404.
-- Passwords are hashed using Argon2id. Opaque random session tokens are stored as SHA-256 digests, expire after one hour and can be individually revoked. Login returns generic credential errors and validation errors do not echo raw input values. Password verification is outside the database transaction; an atomic credential-state check precedes session creation. Registration returns a generic 202 for valid new or existing emails, without replacing an existing password.
-- FastAPI handles HTTP concerns, the service module owns transactions and business rules, and SQLAlchemy models define persistence. Authentication uses a separate read-only session so it does not accidentally start the business transaction.
+## Engineering design
 
-## Database migrations
+- Conditional SQL updates prevent overselling. Multi-product reservations, cancellation and stock movement records commit atomically. Product locks use canonical SKU ordering.
+- Database constraints enforce nonnegative stock, capacity, valid states and unique request keys. Reservations support 50 distinct products; inventory capacity is one million units per product.
+- New reservations expire after 15 minutes. A bounded external task releases them; legacy reservations retain their status and can be cancelled by an admin.
+- Customer accounts are limited to 10 active reservations, 1,000 reserved units and 30 reservation attempts per minute; cancellation remains available when this budget is exhausted. Quota checks serialize new requests for the same account. Administrators are exempt from these customer limits. The limits mitigate abuse but do not guarantee fairness for scarce products.
+- Authentication uses Argon2id, hashed opaque session tokens, five retained active sessions per account and server-enforced roles. Password hashing occurs outside database transactions. A per-process semaphore bounds hashing to two operations.
+- The HTML/CSS/JavaScript workspace uses text-safe rendering and CSP. Tokens remain in memory; unresolved mutation keys and payloads are saved in account-scoped sessionStorage until a definitive response. Re-login or reload in the same tab recovers the request. Closing the tab may lose recovery state; check history before repeating uncertain writes.
+- Known rollback-safe database failures receive bounded retries. Ambiguous connection failures are not automatically retried. PostgreSQL uses five connections per process, no overflow and a five-second pool wait.
 
-Alembic migrations are packaged with the application. Apply them explicitly before starting the API. Startup refuses an outdated or unversioned schema; it does not modify tables.
-
-The first revision creates inventory tables; the second introduces accounts and sessions; the third creates shared authentication rate-limit counters. Existing reservations in a **versioned** first-revision database retain their stock and status and are assigned to a disabled legacy account. Administrators may manage them, but ordinary customers cannot claim them. Destructive downgrades are intentionally unsupported; back up the database before migrating.
-
-The original pre-Alembic (0.1) SQLite database is not automatically adopted: for disposable development data, use a new database file. If it contains important data, back it up and arrange a verified import or migration rather than stamping or deleting it blindly.
-
-For PostgreSQL, install `.[postgres]` and set `DATABASE_URL` to a `postgresql+psycopg://` URL. Run migrations once before starting workers. Do not run competing migration processes.
-
-## Tests
+## Tests and verification
 
 ```sh
-python -m pytest -q
+python -m pip install -c constraints.txt -e ".[test,quality]"
+python -m pytest -q -m 'not browser'
+ruff check src tests
+mypy src/stockroom
+coverage run --source=stockroom -m pytest -q -m 'not browser'
+coverage report --show-missing
 ```
 
-The suite exercises the real HTTP interface and database, including concurrent reservations, duplicate requests, cancellations, rollback, invalid input, role restrictions, cross-account isolation, session expiry/revocation, password hashing and migration preservation/schema parity. No external API or credentials are required for SQLite tests.
+The test suite includes concurrency, ownership, schema migrations, model-based checks (three reproducible seeds of 48 operations), transaction fault injection, resource limits and SQL query budgets.
 
-Set `TEST_POSTGRES_URL` to a dedicated PostgreSQL **test** database URL and install `.[test,postgres]` to run the same suite against PostgreSQL. Tests create and remove unique schemas; the test role needs permission to create schemas. CI defines SQLite and PostgreSQL jobs and a quality job. PostgreSQL execution remains unverified locally. The constraints file pins the locally exercised dependency graph and separately pins PostgreSQL and Windows additions; it is not a hash-verified or platform-resolved lock.
+For PostgreSQL, install `.[test,postgres]` and set `TEST_POSTGRES_URL` to an isolated test database. Tests create and remove unique schemas; the test role requires schema creation permission.
 
-Run the quality checks after installing `.[test,quality]` with `-c constraints.txt`: `ruff check src tests` and `mypy src/stockroom`. Both are required CI steps; they were not executable in the local release environment.
+Browser tests use headless Chromium and a real disposable Uvicorn server:
 
-## Operations and security boundaries
+```sh
+python -m pip install -c constraints.txt -e ".[test,browser]"
+python -m playwright install --only-shell chromium
+STOCKROOM_BROWSER_TESTS=1 python -m pytest -q -m browser
+```
 
-- Login and registration have independent fixed 60-second windows. Each peer can attempt 30 requests per window and each normalized email 10; all attempts count. A shared database upsert prevents concurrent workers from bypassing a counter. Rejected requests return 429 with `Retry-After`. These limits are basic abuse controls, not distributed denial-of-service protection. An attacker can intentionally exhaust another account's identifier budget. Behind a reverse proxy, configure Uvicorn's trusted proxy IPs explicitly; never trust arbitrary forwarded headers.
-- `python -m stockroom cleanup` deletes expired sessions across all accounts and obsolete rate-limit counters. Schedule this command periodically (for example, every 15 minutes) in the deployment environment. No in-process scheduler is started by the API.
-- Inventory operations retry at most three times for known rollback-safe PostgreSQL serialization/deadlock errors or SQLite busy/locked errors, after rolling back. Ambiguous connection failures are not retried automatically. Clients should reuse the same idempotency key after uncertain reservation outcomes. Other database errors are sanitized and logged without SQL parameters.
-- Request logs contain a generated request ID, route template, method, status and duration, not request bodies, query strings, tokens or passwords. Use the supplied logging configuration and disable raw Uvicorn access logs. Health endpoints support process and database probes.
-- Revocation applies to requests authenticated after the logout commits; an already-authorized in-flight operation may complete. This is an explicit request-start authorization policy, not immediate cancellation of in-flight operations.
-- Email syntax is validated without DNS lookups, but mailbox ownership is not verified. Identical registration responses reduce direct account disclosure; registration followed by login can still reveal whether a newly chosen password worked. Public registration must not be exposed until mailbox verification or invitation-only provisioning is implemented.
+Set `$env:STOCKROOM_BROWSER_TESTS="1"` on PowerShell. CI runs two jobs, with backend checks before Chromium setup. No browser binaries or artifacts are committed. The pinned dependency graph is audited with pip-audit after browser checks. The dependency constraints pin versions but are not a hash-verified lock.
 
-## Scope and deployment limits
+An opt-in in-process benchmark uses disposable SQLite data and a bounded thread pool:
 
-Single-product reservations, cancellation, customer registration, role authorization and migrations are implemented. Before public deployment, complete email verification and account recovery, configure TLS and trusted proxies, schedule cleanup, and verify PostgreSQL concurrency, dependency installation and CI checks. The fixed-window limiter should be supplemented by edge abuse protection and resource limits. Multi-product orders, inventory replenishment, audit events and load testing are not implemented yet.
+```sh
+python scripts/benchmark.py --requests 80 --workers 4
+```
+
+Results are not production network-capacity guarantees.
+
+## Deployment and operations
+
+Install `.[postgres]`, set `DATABASE_URL` to a `postgresql+psycopg://` connection string, then run migrations once before starting workers. Startup rejects outdated schemas. Back up existing data before upgrades; destructive downgrades and automatic adoption of pre-Alembic databases are unsupported. Legacy movement history begins with the opening available balance at migration, not reconstructed past events.
+
+Start with one API process behind TLS and a trusted reverse proxy. Configure connection/header/body limits, timeouts and edge abuse protection. The application caps bodies at 32 KiB and body reads at 10 seconds. Authentication limits use shared fixed-window counters (30 attempts per peer, 10 per identifier per minute); targeted identifier-budget exhaustion remains possible. Request logs omit credentials, raw paths and SQL parameters. Session revocation takes effect on subsequent authentication, not on already-authorized in-flight requests.
+
+Schedule these commands on the hosting platform:
+
+| Frequency | Command |
+|---|---|
+| Every minute | `python -m stockroom expire-reservations --limit 100` |
+| Every 15 minutes | `python -m stockroom cleanup --limit 1000` |
+| On demand / maintenance | `python -m stockroom reconcile` |
+
+Expiry isolates individual failures and returns a nonzero exit status if any fail. Monitor scheduler execution and alert on failures, repeated full batches or overdue reservations. Reconciliation checks ledger balance and active reserved units in one SQL snapshot, returning up to 100 discrepancies without modifying data. Its aggregate scan is intended for maintenance, not request handling.
+
+Retain orders and movement records while their idempotency keys and audit history are required. No automatic deletion is performed; a future archival policy must preserve replay semantics and opening balances. Monitor database size and backups. Registration remains closed until mailbox ownership verification and recovery are implemented.
+
+Stockroom is a reservation system, not a payment or fulfillment platform. Production deployment requires verified CI, scheduler execution, TLS and operational limits.

@@ -43,7 +43,7 @@ def database(database_url):
 
 @pytest.fixture
 def anonymous(database_url, database):
-    with TestClient(create_app(database_url)) as test_client:
+    with TestClient(create_app(database_url, registration_enabled=True)) as test_client:
         yield test_client
 
 
