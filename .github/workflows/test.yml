@@ -17,6 +17,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -c constraints.txt '.[test,quality]'
+      - run: python -m pip check
       - run: coverage run --source=stockroom -m pytest -q -m 'not browser'
       - run: coverage report --show-missing
       - run: ruff check src tests
@@ -47,6 +48,7 @@ jobs:
           docker logs stockroom-test-db
           exit 1
       - run: pip install -c constraints.txt '.[test,postgres]'
+      - run: python -m pip check
       - run: python -m pytest -q
       - name: Stop PostgreSQL
         if: always()
