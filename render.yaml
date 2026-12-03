@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: stockroom-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -c constraints.txt '.[postgres]'
+    startCommand: python -m stockroom migrate && python -m uvicorn stockroom.api:create_app --factory --host 0.0.0.0 --port $PORT --workers 1 --no-access-log --no-proxy-headers --log-config logging.json
+    healthCheckPath: /health/live
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: DATABASE_URL
+        sync: false
+      - key: STOCKROOM_DEMO_MAINTENANCE
+        value: "1"
+      - key: STOCKROOM_OPEN_REGISTRATION
+        value: "0"

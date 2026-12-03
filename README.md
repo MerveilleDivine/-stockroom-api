@@ -106,3 +106,9 @@ Expiry isolates individual failures and returns a nonzero exit status if any fai
 Retain orders and movement records while their idempotency keys and audit history are required. No automatic deletion is performed; a future archival policy must preserve replay semantics and opening balances. Monitor database size and backups. Registration remains closed until mailbox ownership verification and recovery are implemented.
 
 Stockroom is a reservation system, not a payment or fulfillment platform. Production deployment requires verified CI, scheduler execution, TLS and operational limits.
+
+### Sleep-capable portfolio demo
+
+The optional Render blueprint uses one free web service in Frankfurt, one API worker and an externally provisioned PostgreSQL database. Supply DATABASE_URL as a secret; do not commit it. The startup command applies versioned migrations before serving traffic. Use a single deployment instance, not concurrent migration processes. Registration stays disabled; provision accounts privately through the CLI. The live health probe does not query the database.
+
+STOCKROOM_DEMO_MAINTENANCE=1 runs one bounded expiry/cleanup pass at startup, then expiry every minute and cleanup every fifteen minutes while the process is awake. Failed passes are logged and retried at later ticks. Shutdown waits for any in-progress pass. There is no separate worker, cron service, or external uptime ping. Expiration can be delayed while free hosting sleeps, or by backlogs; this is a portfolio demo compromise, not a production scheduling guarantee. Use the external scheduler described above for an always-on deployment and disable demo maintenance in that environment. Keep the database on an isolated project and review compute quotas and logs. Configure trusted proxy IPs before relying on per-client peer limits; the default no-proxy-headers setting intentionally avoids trusting spoofable forwarded headers but can share a peer budget behind a reverse proxy.

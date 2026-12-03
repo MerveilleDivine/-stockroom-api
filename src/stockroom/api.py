@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -21,22 +22,35 @@ from .errors import DomainError
 from .reliability import retryable, transact
 from .database import connect
 from .migration import require_current_schema
+from .maintenance import maintenance_loop, maintenance_pass
 from .http_limits import RequestLimits
 from .schemas import Credentials, MovementView, MultiOrderCreate, OrderCreate, OrderView, ProductCreate, ProductView, Restock, TokenView, UserView
 
 
-def create_app(database_url: str | URL | None = None, *, registration_enabled: bool | None = None) -> FastAPI:
+def create_app(database_url: str | URL | None = None, *, registration_enabled: bool | None = None,
+               demo_maintenance: bool | None = None) -> FastAPI:
     engine, sessions = connect(database_url or os.environ.get("DATABASE_URL") or "sqlite:///stockroom.db")
     bearer = HTTPBearer(auto_error=False)
     if registration_enabled is None:
         registration_enabled = os.getenv("STOCKROOM_OPEN_REGISTRATION") == "1"
 
+    if demo_maintenance is None:
+        demo_maintenance = os.getenv("STOCKROOM_DEMO_MAINTENANCE") == "1"
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        stop = asyncio.Event()
+        task = None
         try:
             require_current_schema(engine)
+            if demo_maintenance:
+                await asyncio.to_thread(maintenance_pass, sessions, True)
+                task = asyncio.create_task(maintenance_loop(sessions, stop))
             yield
         finally:
+            stop.set()
+            if task is not None:
+                await task
             engine.dispose()
 
     app = FastAPI(title="Stockroom API", version="0.7.0", lifespan=lifespan)
