@@ -9,10 +9,10 @@
 </head>
 <body>
   <div id="signin" class="auth-shell">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">S</span> Stockroom</div>
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M5 10 18 4l13 6-13 6Z M5 18l13 6 13-6 M5 26l13 6 13-6"/></svg></span> stockroom<span class="brand-dot">.</span></div>
     <section class="login">
-      <h1>Sign in</h1>
-      <p class="muted">Access your inventory workspace.</p>
+      <h1>Welcome back.</h1>
+      <p class="muted">Sign in to your stockroom.</p>
       <form id="login">
         <label>Email address<input name="email" type="email" autocomplete="username" required maxlength="254" placeholder="you@example.com"></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
@@ -23,29 +23,29 @@
   </div>
   <div id="workspace" class="shell" hidden>
     <aside class="sidebar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">S</span> Stockroom</div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M5 10 18 4l13 6-13 6Z M5 18l13 6 13-6 M5 26l13 6 13-6"/></svg></span> stockroom<span class="brand-dot">.</span></div>
       <nav aria-label="Workspace">
         <button class="nav-link" data-view="inventory" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg> Inventory</button>
         <button class="nav-link" data-view="reservations"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2m6 2V2M9 10h6m-6 4h6"/></svg> Reservations</button>
         <button id="admin-nav" class="nav-link" data-view="administration" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg> Administration</button>
       </nav>
-      <div class="sidebar-footer"><a href="/docs">API documentation <span aria-hidden="true">↗</span></a></div>
+      <div class="sidebar-footer"><a href="/docs">API docs <span aria-hidden="true">↗</span></a></div>
     </aside>
     <div class="content">
       <header class="topbar"><span id="breadcrumb">Workspace / Inventory</span><div class="account"><span id="identity"></span><button id="logout" hidden>Sign out</button></div></header>
       <main>
         <section id="inventory-view" class="view" aria-labelledby="inventory-title">
-          <div class="page-heading"><div><h1 id="inventory-title">Inventory</h1><p class="muted">Browse available stock and build a reservation.</p></div><button id="refresh">Refresh catalog</button></div>
+          <div class="page-heading"><div><h1 id="inventory-title">Inventory</h1><p class="muted">Select stock to hold for a reservation.</p></div><button id="refresh">Refresh catalog</button></div>
           <div class="inventory-layout">
             <section class="panel">
-              <div class="panel-heading"><h2>Products</h2><span id="catalog-count" class="muted"></span></div>
+              <div class="panel-heading"><h2>Stock ledger</h2><span id="catalog-count" class="muted"></span></div>
               <div class="table-scroll"><table><thead><tr><th>Product / SKU</th><th>Available</th><th>Quantity</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="catalog"></tbody></table></div>
               <div class="pagination"><button id="first-products">First page</button><button id="next-products">Next page <span aria-hidden="true">→</span></button></div>
             </section>
             <section class="panel cart-panel">
-              <div class="panel-heading"><h2>Reservation</h2><span id="cart-count" class="muted"></span></div>
+              <div class="panel-heading"><h2>Current reservation</h2><span id="cart-count" class="muted"></span></div>
               <div id="cart"></div>
-              <div class="cart-footer"><button id="reserve" class="primary" disabled>Reserve inventory</button><p class="muted small">Stock is held for 15 minutes.</p></div>
+              <div class="cart-footer"><button id="reserve" class="primary" disabled>Reserve inventory</button><p class="muted small">15-minute stock hold</p></div>
             </section>
           </div>
         </section>
@@ -57,7 +57,7 @@
           </div>
         </section>
         <section id="admin" class="view" aria-labelledby="admin-title" hidden>
-          <div class="page-heading"><div><h1 id="admin-title">Administration</h1><p class="muted">Manage products and inspect stock movements.</p></div></div>
+          <div class="page-heading"><div><h1 id="admin-title">Administration</h1><p class="muted">Record incoming stock and inspect its history.</p></div></div>
           <div class="admin-grid">
             <section class="panel"><div class="panel-heading"><h2>Create product</h2></div><form id="create"><label>SKU<input name="sku" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" maxlength="64" placeholder="e.g. USB-001"></label><label>Product name<input name="name" required maxlength="200" placeholder="Product name"></label><label>Opening stock<input name="stock" type="number" min="0" max="1000000" required placeholder="0"></label><button class="primary">Create product</button></form></section>
             <section class="panel"><div class="panel-heading"><h2>Replenish stock</h2></div><form id="restock"><label>SKU<input name="sku" required maxlength="64" placeholder="Product SKU"></label><label>Quantity<input name="quantity" type="number" min="1" max="1000000" required placeholder="0"></label><button class="primary">Replenish</button></form></section>
