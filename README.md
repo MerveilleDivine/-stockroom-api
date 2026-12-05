@@ -1,6 +1,19 @@
 # Stockroom API
 
-A Python inventory reservation system with transactional stock updates, retry-safe requests, role-based access and automated testing. A single FastAPI service serves the browser workspace and REST API; SQLite is supported locally and PostgreSQL for deployment.
+I built Stockroom to explore a deceptively simple problem: what happens when two customers try to reserve the last item at the same time? A successful reservation should mean the stock is actually theirs, even when requests are repeated or a connection fails.
+
+The application gives customers a way to reserve and cancel stock and gives administrators a way to manage inventory and inspect its movement history. I kept the architecture to one FastAPI service serving a browser workspace and REST API, with SQLite for local use and PostgreSQL for deployment.
+
+[Try it locally](#run-locally) · [Engineering decisions](#engineering-design) · [Tests](#tests-and-verification)
+
+## What I wanted to get right
+
+- **Inventory consistency:** reservations, cancellations and stock movements must agree, including under concurrent requests.
+- **Retry safety:** repeating an uncertain request should not create a second reservation or restock.
+- **Access boundaries:** customers see their own reservations; administrative operations stay separate.
+- **Operational recovery:** expired reservations release stock, and reconciliation detects discrepancies without silently modifying the ledger.
+
+The implementation and tests are available here. The deployment section describes the optional hosted demo setup and its limitations; it is not a claim of production acceptance.
 
 ## Run locally
 
