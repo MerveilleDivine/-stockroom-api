@@ -13,7 +13,7 @@ The application gives customers a way to reserve and cancel stock and gives admi
 - **Access boundaries:** customers see their own reservations; administrative operations stay separate.
 - **Operational recovery:** expired reservations release stock, and reconciliation detects discrepancies without silently modifying the ledger.
 
-The implementation and tests are available here. The deployment section describes the optional hosted demo setup and its limitations; it is not a claim of production acceptance.
+The implementation and tests are available here. I have also documented a deployment path that separates the lightweight portfolio environment from the requirements of an always-on service.
 
 ## Run locally
 
@@ -116,12 +116,12 @@ Schedule these commands on the hosting platform:
 
 Expiry isolates individual failures and returns a nonzero exit status if any fail. Monitor scheduler execution and alert on failures, repeated full batches or overdue reservations. Reconciliation checks ledger balance and active reserved units in one SQL snapshot, returning up to 100 discrepancies without modifying data. Its aggregate scan is intended for maintenance, not request handling.
 
-Retain orders and movement records while their idempotency keys and audit history are required. No automatic deletion is performed; a future archival policy must preserve replay semantics and opening balances. Monitor database size and backups. Registration remains closed until mailbox ownership verification and recovery are implemented.
+Retain orders and movement records while their idempotency keys and audit history are required. No automatic deletion is performed; a future archival policy must preserve replay semantics and opening balances. Monitor database size and backups. I keep registration closed and provision accounts explicitly; public self-service registration would include mailbox verification and recovery.
 
 Stockroom is a reservation system, not a payment or fulfillment platform. Production deployment requires verified CI, scheduler execution, TLS and operational limits.
 
-### Sleep-capable portfolio demo
+### Lightweight portfolio deployment
 
 The optional Render blueprint uses one free web service in Frankfurt, one API worker and an externally provisioned PostgreSQL database. Supply DATABASE_URL as a secret; do not commit it. The startup command applies versioned migrations before serving traffic. Use a single deployment instance, not concurrent migration processes. Registration stays disabled; provision accounts privately through the CLI. The live health probe does not query the database.
 
-STOCKROOM_DEMO_MAINTENANCE=1 runs one bounded expiry/cleanup pass at startup, then expiry every minute and cleanup every fifteen minutes while the process is awake. Failed passes are logged and retried at later ticks. Shutdown waits for any in-progress pass. There is no separate worker, cron service, or external uptime ping. Expiration can be delayed while free hosting sleeps, or by backlogs; this is a portfolio demo compromise, not a production scheduling guarantee. Use the external scheduler described above for an always-on deployment and disable demo maintenance in that environment. Keep the database on an isolated project and review compute quotas and logs. Configure trusted proxy IPs before relying on per-client peer limits; the default no-proxy-headers setting intentionally avoids trusting spoofable forwarded headers but can share a peer budget behind a reverse proxy.
+STOCKROOM_DEMO_MAINTENANCE=1 runs one bounded expiry/cleanup pass at startup, then expiry every minute and cleanup every fifteen minutes while the process is awake. Failed passes are logged and retried at later ticks. Shutdown waits for any in-progress pass. There is no separate worker, cron service, or external uptime ping. This design keeps the portfolio environment economical. Because the service can sleep, expiration is best-effort while it is awake; an always-on deployment uses the independent scheduler for predictable expiration. Use the external scheduler described above for an always-on deployment and disable demo maintenance in that environment. Keep the database on an isolated project and review compute quotas and logs. Configure trusted proxy IPs before relying on per-client peer limits; the default no-proxy-headers setting intentionally avoids trusting spoofable forwarded headers but can share a peer budget behind a reverse proxy.
