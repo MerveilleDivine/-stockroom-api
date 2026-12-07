@@ -126,7 +126,7 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     web = Path(__file__).with_name("web")
 
-    @app.get("/", include_in_schema=False)
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     def workspace():
         return FileResponse(web / "index.html", headers={
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
