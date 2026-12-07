@@ -18,27 +18,33 @@
         <button class="primary" type="submit">Sign in</button>
       </form>
       <div id="review-entry" hidden>
-        <p>Explore the real application with fictional inventory. Your private sample workspace expires after 15 minutes or 120 requests.</p>
-        <button id="review-start" class="primary" type="button">Start sample workspace</button>
+        <p>Manage inventory, reserve stock and review movements with sample data.</p>
+        <button id="review-start" class="primary" type="button">Launch demo</button>
+        <p class="muted">No account required. Changes are temporary.</p>
       </div>
     </section>
     <footer><a href="/docs">API documentation</a> <span id="review-return" hidden>· <a href="/">Regular sign-in</a></span></footer>
   </div>
   <div id="workspace" class="shell" hidden>
-    <aside class="sidebar">
+    <header class="sidebar">
+      <div class="header-row">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M5 10 18 4l13 6-13 6Z M5 18l13 6 13-6 M5 26l13 6 13-6"/></svg></span> stockroom<span class="brand-dot">.</span></div>
+      <div class="account"><span id="identity"></span><button id="logout" hidden>Sign out</button></div>
+      </div>
+      <div class="nav-row">
       <nav aria-label="Workspace">
         <button class="nav-link" data-view="inventory" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg> Inventory</button>
         <button class="nav-link" data-view="reservations"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2m6 2V2M9 10h6m-6 4h6"/></svg> Reservations</button>
         <button id="admin-nav" class="nav-link" data-view="administration" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg> Administration</button>
       </nav>
       <div class="sidebar-footer"><a href="/docs">API docs <span aria-hidden="true">↗</span></a></div>
-    </aside>
+      </div>
+    </header>
     <div class="content">
-      <header class="topbar"><span id="breadcrumb">Workspace / Inventory</span><div class="account"><span id="identity"></span><button id="logout" hidden>Sign out</button></div></header>
+      <div class="topbar"><span id="breadcrumb">Workspace / Inventory</span></div>
       <main>
         <section id="inventory-view" class="view" aria-labelledby="inventory-title">
-          <div class="page-heading"><div><h1 id="inventory-title">Inventory</h1><p class="muted">Select stock to hold for a reservation.</p></div><button id="refresh">Refresh catalog</button></div>
+          <div class="page-heading"><div><h1 id="inventory-title">Inventory</h1><p class="muted">Select stock to hold for a reservation.</p></div><div class="page-actions"><button id="refresh">Refresh catalog</button><button id="new-product" class="primary" type="button" hidden>New product</button></div></div>
           <div class="inventory-layout">
             <section class="panel">
               <div class="panel-heading"><h2>Stock ledger</h2><span id="catalog-count" class="muted"></span></div>
@@ -48,7 +54,7 @@
             <section class="panel cart-panel">
               <div class="panel-heading"><h2>Current reservation</h2><span id="cart-count" class="muted"></span></div>
               <div id="cart"></div>
-              <div class="cart-footer"><button id="reserve" class="primary" disabled>Reserve inventory</button><p class="muted small">15-minute stock hold</p></div>
+              <div class="cart-footer"><div class="cart-total"><span class="muted">Total units</span><strong id="cart-units">0</strong></div><button id="reserve" class="primary" disabled>Reserve inventory</button><p class="muted small">15-minute stock hold</p></div>
             </section>
           </div>
         </section>
