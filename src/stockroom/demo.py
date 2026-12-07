@@ -22,6 +22,7 @@ from .schemas import ProductCreate
 SESSION_TTL = 15 * 60
 MAX_SANDBOXES = 8
 MAX_REQUESTS = 120
+MIN_START_INTERVAL = 2.0
 SEED = (
     ("CBL-001", "USB-C cable", 48),
     ("HUB-002", "USB-C hub", 16),
@@ -83,6 +84,7 @@ class DemoGateway:
     def __init__(self) -> None:
         self.sessions: dict[str, Sandbox] = {}
         self.creating = False
+        self.last_start: float | None = None
 
     def close(self) -> None:
         for sandbox in self.sessions.values():
@@ -120,10 +122,13 @@ class DemoGateway:
         self.prune()
         if path == "/session" and method == "POST":
             # Single initialization at a time; no unbounded task queue or storage.
-            if self.creating or len(self.sessions) >= MAX_SANDBOXES:
+            now = time.monotonic()
+            if (self.creating or len(self.sessions) >= MAX_SANDBOXES or
+                    (self.last_start is not None and now - self.last_start < MIN_START_INTERVAL)):
                 await reject(429, "demo_capacity")
                 return
             self.creating = True
+            self.last_start = now
             try:
                 token = secrets.token_urlsafe(32)
                 task = asyncio.create_task(asyncio.to_thread(create_sandbox, token))
