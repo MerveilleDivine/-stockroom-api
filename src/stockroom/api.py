@@ -21,6 +21,7 @@ from . import auth, limits, service
 from .errors import DomainError
 from .reliability import retryable, transact
 from .database import connect
+from .demo import DemoGateway
 from .migration import require_current_schema
 from .maintenance import maintenance_loop, maintenance_pass
 from .http_limits import RequestLimits
@@ -28,7 +29,7 @@ from .schemas import Credentials, MovementView, MultiOrderCreate, OrderCreate, O
 
 
 def create_app(database_url: str | URL | None = None, *, registration_enabled: bool | None = None,
-               demo_maintenance: bool | None = None) -> FastAPI:
+               demo_maintenance: bool | None = None, demo_enabled: bool | None = None) -> FastAPI:
     engine, sessions = connect(database_url or os.environ.get("DATABASE_URL") or "sqlite:///stockroom.db")
     bearer = HTTPBearer(auto_error=False)
     if registration_enabled is None:
@@ -36,6 +37,10 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
 
     if demo_maintenance is None:
         demo_maintenance = os.getenv("STOCKROOM_DEMO_MAINTENANCE") == "1"
+
+    if demo_enabled is None:
+        demo_enabled = os.getenv("STOCKROOM_REVIEW_DEMO") == "1"
+    demo_gateway = DemoGateway() if demo_enabled else None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -51,10 +56,13 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
             stop.set()
             if task is not None:
                 await task
+            if demo_gateway is not None:
+                demo_gateway.close()
             engine.dispose()
 
     app = FastAPI(title="Stockroom API", version="0.7.0", lifespan=lifespan)
 
+    app.state.dispose_database = engine.dispose
     logger = logging.getLogger('stockroom.requests')
 
     @app.middleware('http')
@@ -132,6 +140,10 @@ def create_app(database_url: str | URL | None = None, *, registration_enabled: b
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "Referrer-Policy": "no-referrer",
         })
+
+    if demo_gateway is not None:
+        app.add_api_route("/demo", workspace, methods=["GET", "HEAD"], include_in_schema=False)
+        app.mount("/demo/api", demo_gateway)
 
     @app.get("/assets/{name}", include_in_schema=False)
     def asset(name: str):
