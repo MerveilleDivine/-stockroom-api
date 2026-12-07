@@ -83,12 +83,12 @@ function resetSession() {
   token = null; user = null; cart.clear(); pending.clear(); productsAfter = ordersAfter = movementSku = ''; movementAfter = 0;
   for (const id of ['catalog','orders','order-detail','movements','cart']) $(id).replaceChildren();
   for (const id of ['login','lookup','create','restock','history']) $(id).reset();
-  $('signin').hidden = false; $('workspace').hidden = $('admin').hidden = $('admin-nav').hidden = $('logout').hidden = $('next-movements').hidden = true; $('identity').textContent = '';
+  $('signin').hidden = false; $('workspace').hidden = $('admin').hidden = $('admin-nav').hidden = $('logout').hidden = $('next-movements').hidden = true; $('identity').textContent = ''; $('new-product').hidden = true;
 }
 async function enterWorkspace(result) {
   token = result.access_token;
   try { user = await api('/auth/me'); } catch (error) { resetSession(); throw error; }
-  $('login').reset(); $('identity').textContent = review ? 'Sample inventory · temporary administrator' : `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin-nav').hidden = user.role !== 'admin'; showView('inventory');
+  $('login').reset(); $('identity').textContent = review ? 'Sample inventory · temporary administrator' : `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin-nav').hidden = $('new-product').hidden = user.role !== 'admin'; showView('inventory');
   restorePending();
   await loadProducts(''); await loadOrders('');
 }
@@ -119,19 +119,20 @@ async function loadProducts(after = '') {
 }
 for (const id of ['refresh','first-products']) onClick(id, () => loadProducts(''));
 onClick('next-products', () => loadProducts(productsAfter));
+onClick('new-product', () => { if (user?.role === 'admin') { showView('administration'); $('create').elements.sku.focus(); } });
 function renderCart() {
   const rows = [];
   for (const [sku, quantity] of cart) {
     const row = element('div'); row.className = 'line'; const remove = button('Remove', () => { if (!pending.has('reserve')) cart.delete(sku); }); remove.disabled = pending.has('reserve'); remove.setAttribute('aria-label', `Remove ${sku}`); row.append(element('span', `${sku} × ${quantity}`), remove); rows.push(row);
   }
-  $('cart').replaceChildren(...(rows.length ? rows : [element('p','No products selected.')])); $('cart-count').textContent = `${cart.size} products`; $('reserve').disabled = !cart.size; $('reserve').textContent = pending.has('reserve') ? 'Retry reservation' : 'Reserve inventory';
+  $('cart').replaceChildren(...(rows.length ? rows : [element('p','No products selected.')])); $('cart-count').textContent = `${cart.size} products`; $('cart-units').textContent = String([...cart.values()].reduce((total, quantity) => total + quantity, 0)); $('reserve').disabled = !cart.size; $('reserve').textContent = pending.has('reserve') ? 'Retry reservation' : 'Reserve inventory';
 }
 onClick('reserve', async () => {
   const items = [...cart].map(([sku, quantity]) => ({sku, quantity}));
   const order = await mutation('reserve','/orders',{items}); cart.clear(); showOrder(order); showView('reservations'); notice('Reservation recorded.'); await loadProducts(''); await loadOrders('');
 });
 function orderCard(order) {
-  const card = element('article'); card.className = 'order'; card.append(element('strong', order.expired_at ? 'Expired' : order.status === 'reserved' ? 'Reserved' : 'Cancelled'), element('p',order.id), element('p',order.items.map(item => `${item.sku} × ${item.quantity}`).join(' · ')));
+  const card = element('article'); card.className = 'order'; card.dataset.status = order.expired_at ? 'expired' : order.status; card.append(element('strong', order.expired_at ? 'Expired' : order.status === 'reserved' ? 'Reserved' : 'Cancelled'), element('p',order.id), element('p',order.items.map(item => `${item.sku} × ${item.quantity}`).join(' · ')));
   if (order.expires_at && order.status === 'reserved') card.append(element('p',`Expires ${new Date(order.expires_at * 1000).toLocaleString()}`));
   if (order.status === 'reserved') card.append(button('Cancel reservation', async () => { const result = await api(`/orders/${encodeURIComponent(order.id)}/cancel`, {method:'POST'}); showOrder(result); notice('Reservation cancelled.'); await loadProducts(''); await loadOrders(''); }));
   return card;
