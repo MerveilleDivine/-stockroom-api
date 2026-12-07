@@ -9,17 +9,16 @@
 </head>
 <body>
   <div id="signin" class="auth-shell">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36"><path d="M5 10 18 4l13 6-13 6Z M5 18l13 6 13-6 M5 26l13 6 13-6"/></svg></span> stockroom<span class="brand-dot">.</span></div>
-    <section class="login">
-      <h1>Welcome back.</h1>
-      <p class="muted">Sign in to your stockroom.</p>
+    <section class="login" aria-labelledby="signin-title">
+      <div class="auth-brand" aria-hidden="true"><span class="brand-mark"><svg viewBox="0 0 36 36"><path d="M5 10 18 4l13 6-13 6Z M5 18l13 6 13-6 M5 26l13 6 13-6"/></svg></span></div>
+      <h1 id="signin-title">Sign in to Stockroom</h1>
       <form id="login">
-        <label>Email address<input name="email" type="email" autocomplete="username" required maxlength="254" placeholder="you@example.com"></label>
+        <label>Email address<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
-        <button class="primary">Sign in</button>
+        <button class="primary" type="submit">Sign in</button>
       </form>
     </section>
-    <footer>Stockroom · <a href="/docs">API documentation</a></footer>
+    <footer><a href="/docs">API documentation</a></footer>
   </div>
   <div id="workspace" class="shell" hidden>
     <aside class="sidebar">
