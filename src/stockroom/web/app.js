@@ -1,15 +1,24 @@
 import { ApiError, createClient, readPending, writePending } from './requests.js';
 const $ = id => document.getElementById(id);
+const review = location.pathname === "/demo" || location.pathname === "/demo/";
 const cart = new Map(), pending = new Map();
 let token = null, user = null, busy = false, productsAfter = '', ordersAfter = '', movementSku = '', movementAfter = 0;
 
 function element(tag, value) { const el = document.createElement(tag); if (value !== undefined) el.textContent = value; return el; }
 function button(label, fn) { const el = element('button', label); el.type = 'button'; el.addEventListener('click', () => run(fn)); return el; }
 function notice(message, error = false) { $('notice').textContent = message; $('notice').hidden = !message; $('notice').classList.toggle('error', error); }
-const api = createClient(() => token, resetSession);
-function savePending() { writePending(user.id, pending); }
+const api = createClient(() => token, resetSession, review ? "/demo/api" : "");
+if (review) {
+  document.title = "Stockroom | Sample workspace";
+  $("signin-title").textContent = "Explore Stockroom";
+  $("login").hidden = true;
+  $("review-entry").hidden = $("review-return").hidden = false;
+  $("logout").textContent = "End demo";
+}
+function savePending() { if (!review) writePending(user.id, pending); }
 function restorePending() {
   pending.clear();
+  if (review) return;
   const saved = readPending(user.id);
   if (!saved.length) return;
   for (const [name, entry] of saved) {
@@ -76,12 +85,18 @@ function resetSession() {
   for (const id of ['login','lookup','create','restock','history']) $(id).reset();
   $('signin').hidden = false; $('workspace').hidden = $('admin').hidden = $('admin-nav').hidden = $('logout').hidden = $('next-movements').hidden = true; $('identity').textContent = '';
 }
-onSubmit('login', async values => {
-  const result = await api('/auth/login', {method:'POST', body:values}); token = result.access_token;
+async function enterWorkspace(result) {
+  token = result.access_token;
   try { user = await api('/auth/me'); } catch (error) { resetSession(); throw error; }
-  $('login').reset(); $('identity').textContent = `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin-nav').hidden = user.role !== 'admin'; showView('inventory');
+  $('login').reset(); $('identity').textContent = review ? 'Sample inventory · temporary administrator' : `${user.email} · ${user.role}`; $('signin').hidden = true; $('workspace').hidden = $('logout').hidden = false; $('admin-nav').hidden = user.role !== 'admin'; showView('inventory');
   restorePending();
   await loadProducts(''); await loadOrders('');
+}
+onSubmit('login', async values => {
+  if (!review) await enterWorkspace(await api('/auth/login', {method:'POST', body:values}));
+});
+onClick('review-start', async () => {
+  if (review) await enterWorkspace(await api('/session', {method:'POST'}));
 });
 onClick('logout', async () => { await api('/auth/logout', {method:'POST'}); resetSession(); notice('Signed out.'); });
 async function loadProducts(after = '') {
