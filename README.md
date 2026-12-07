@@ -15,6 +15,12 @@ The application gives customers a way to reserve and cancel stock and gives admi
 
 The implementation and tests are available here. I have also documented a deployment path that separates the lightweight portfolio environment from the requirements of an always-on service.
 
+## Optional review workspace
+
+Set `STOCKROOM_REVIEW_DEMO=1` on a single-worker deployment to enable `/demo`. It reuses the actual browser workspace and API with a fresh, synthetic SQLite database for each visitor. A temporary administrator can exercise inventory, reservations and movement history only in that isolated database; regular sign-in and PostgreSQL are unaffected. No shared credentials, external requests or permanent accounts are needed.
+
+Sessions expire after 15 minutes or 120 API requests, whichever comes first. The process permits at most eight active sessions, initializes one at a time and rate-limits creation. Ending the demo, expiration or process shutdown disposes of sample data; reloading the page loses access to the prior session. Expired inactive sessions are reclaimed on subsequent requests. This optional review mode is not evidence of PostgreSQL concurrency behavior; see the PostgreSQL tests for that. Free-tier host sleep still applies.
+
 ## Run locally
 
 Requires Python 3.11+ and SQLite 3.35+.
