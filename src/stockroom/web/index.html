@@ -17,8 +17,12 @@
         <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
         <button class="primary" type="submit">Sign in</button>
       </form>
+      <div id="review-entry" hidden>
+        <p>Explore the real application with fictional inventory. Your private sample workspace expires after 15 minutes or 120 requests.</p>
+        <button id="review-start" class="primary" type="button">Start sample workspace</button>
+      </div>
     </section>
-    <footer><a href="/docs">API documentation</a></footer>
+    <footer><a href="/docs">API documentation</a> <span id="review-return" hidden>· <a href="/">Regular sign-in</a></span></footer>
   </div>
   <div id="workspace" class="shell" hidden>
     <aside class="sidebar">

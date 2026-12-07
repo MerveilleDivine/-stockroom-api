@@ -137,13 +137,14 @@ td button { min-height: 32px; padding: 6px 14px; background: #e8ede1; color: var
   text-align: center;
   margin: 0 0 16px;
 }
-.login form {
+.login form, #review-entry {
   gap: 16px;
   background: var(--auth-panel);
   border: 1px solid var(--auth-border);
   border-radius: 6px;
   padding: 16px;
 }
+#review-entry { display: grid; font-size: 13px; }
 .login label { font-size: 14px; font-weight: 400; gap: 7px; }
 .login input {
   background: var(--auth-bg);
