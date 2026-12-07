@@ -105,13 +105,85 @@ td button { min-height: 32px; padding: 6px 14px; background: #e8ede1; color: var
 #next-movements { margin: 14px 0; }
 #notice { position: fixed; right: 24px; bottom: 24px; z-index: 3; max-width: min(420px, calc(100vw - 48px)); background: #25372a; color: white; border-radius: 18px; padding: 15px 20px; box-shadow: 0 6px 24px #20231f20; overflow-wrap: anywhere; }
 #notice.error { background: #803b32; }
-.auth-shell { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--wash); }
-.auth-brand { padding: 28px 40px; }
-.login { width: min(100% - 40px, 430px); margin: auto; background: var(--paper); border-radius: 36px 36px 36px 10px; padding: 44px; }
-.login h1 { font-size: 43px; margin-bottom: 10px; }
-.login form { margin-top: 30px; }
-.login .primary { margin-top: 6px; min-height: 46px; }
-.auth-shell footer { padding: 22px 40px; color: var(--muted); font-size: 12px; }
+/* Authentication has its own restrained, GitHub-inspired visual system.
+   Keep the authenticated workspace's theme and layout independent. */
+.auth-shell {
+  --auth-bg: #ffffff;
+  --auth-panel: #f6f8fa;
+  --auth-text: #1f2328;
+  --auth-muted: #59636e;
+  --auth-border: #d1d9e0;
+  --auth-link: #0969da;
+  --auth-focus: #0969da;
+  --auth-action: #1f883d;
+  --auth-action-hover: #1a7f37;
+  color-scheme: light;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--auth-bg);
+  color: var(--auth-text);
+  padding: 32px 16px 24px;
+}
+.login { width: min(100%, 308px); }
+.auth-brand { justify-content: center; padding: 0; margin-bottom: 24px; }
+.auth-brand .brand-mark { width: 48px; height: 48px; color: var(--auth-text); }
+.auth-brand .brand-mark svg { width: 48px; height: 48px; stroke-width: 1.8; }
+.login h1 {
+  font: 400 24px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: -.5px;
+  text-align: center;
+  margin: 0 0 16px;
+}
+.login form {
+  gap: 16px;
+  background: var(--auth-panel);
+  border: 1px solid var(--auth-border);
+  border-radius: 6px;
+  padding: 16px;
+}
+.login label { font-size: 14px; font-weight: 400; gap: 7px; }
+.login input {
+  background: var(--auth-bg);
+  color: var(--auth-text);
+  border: 1px solid var(--auth-border);
+  border-radius: 6px;
+  padding: 5px 12px;
+  min-height: 34px;
+  font-size: 14px;
+}
+.login input:focus { outline: 2px solid var(--auth-focus); outline-offset: -1px; border-color: var(--auth-focus); }
+.login button.primary {
+  min-height: 34px;
+  padding: 5px 16px;
+  border: 1px solid #1f232826;
+  border-radius: 6px;
+  background: var(--auth-action);
+  color: white;
+  font-weight: 600;
+  font-size: 14px;
+}
+.login button.primary:hover:not(:disabled) { background: var(--auth-action-hover); }
+.auth-shell :is(button, a):focus-visible { outline: 2px solid var(--auth-focus); outline-offset: 3px; }
+.auth-shell footer { padding: 0; margin-top: 40px; font-size: 12px; color: var(--auth-muted); text-align: center; }
+.auth-shell footer a { color: var(--auth-link); text-decoration: none; }
+.auth-shell footer a:hover { text-decoration: underline; }
+@media (prefers-color-scheme: dark) {
+  .auth-shell {
+    color-scheme: dark;
+    --auth-bg: #0d1117;
+    --auth-panel: #161b22;
+    --auth-text: #f0f6fc;
+    --auth-muted: #9198a1;
+    --auth-border: #3d444d;
+    --auth-link: #4493f8;
+    --auth-focus: #4493f8;
+    --auth-action: #238636;
+    --auth-action-hover: #29903b;
+  }
+}
 @media (max-width: 900px) {
   .sidebar { flex-wrap: wrap; gap: 16px; padding: 16px 24px; }
   .inventory-layout,.reservation-layout { grid-template-columns: minmax(0,1fr); gap: 28px; }
@@ -139,6 +211,5 @@ td button { min-height: 32px; padding: 6px 14px; background: #e8ede1; color: var
   th { font-size: 10px; }
   td input { width: 49px; }
   td button { padding: 6px 10px; }
-  .auth-brand,.auth-shell footer { padding: 22px 24px; }
-  .login { padding: 30px 26px; }
+  .auth-shell { padding-top: 24px; }
 }
