@@ -47,7 +47,7 @@ def browser_server(database_url, database):
         create_user(db, 'other@example.com', 'test-password-long')
     sock = socket.socket(); sock.bind(('127.0.0.1',0)); sock.listen()
     port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_app(database_url), log_level='error', access_log=False))
+    server = uvicorn.Server(uvicorn.Config(create_app(database_url, demo_enabled=True), log_level='error', access_log=False))
     thread = threading.Thread(target=server.run, kwargs={'sockets':[sock]}, daemon=True)
     thread.start()
     try:
@@ -91,7 +91,8 @@ def test_browser_admin_customer_workflow(browser_server):
 
             sign_in('admin@example.com')
             expect(page.locator('#admin-nav')).to_be_visible()
-            page.locator('#admin-nav').click()
+            page.locator('#new-product').click()
+            expect(page.locator('#create [name=sku]')).to_be_focused()
             expect(page.locator('#admin')).to_be_visible()
             for sku, name in [('A','Cable'),('B','<img src=x onerror=alert(1)>')]:
                 page.locator('#create [name=sku]').fill(sku)
@@ -117,11 +118,13 @@ def test_browser_admin_customer_workflow(browser_server):
             sign_in('customer@example.com')
             expect(page.locator('#admin')).to_be_hidden()
             expect(page.locator('#admin-nav')).to_be_hidden()
+            expect(page.locator('#new-product')).to_be_hidden()
             for sku in ['A','B']:
                 qty = page.get_by_role('spinbutton', name=f'Quantity for {sku}')
                 qty.fill('2')
                 qty.locator('xpath=../..').get_by_role('button',name='Add').click()
                 expect(page.locator('#cart')).to_contain_text(f'{sku} × 2')
+            expect(page.locator('#cart-units')).to_have_text('4')
             # Lose a committed response, then verify the UI retries with the same key.
             keys = []
             def lose_response(route):
@@ -158,6 +161,37 @@ def test_browser_admin_customer_workflow(browser_server):
             expect(page.locator('#notice')).to_have_text('Reservation not found.')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert page.evaluate('localStorage.length + sessionStorage.length') == 0
+            assert not page_errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(os.getenv('STOCKROOM_BROWSER_TESTS') != '1', reason='opt-in browser suite')
+def test_demo_workspace_theme_and_responsive_layout(browser_server):
+    from playwright.sync_api import sync_playwright, expect
+    with sync_playwright() as pw:
+        path = os.getenv('STOCKROOM_CHROMIUM_PATH')
+        browser = pw.chromium.launch(**({'executable_path':path} if path else {}))
+        try:
+            page = browser.new_page(viewport={'width':1280,'height':800}, color_scheme='light')
+            page_errors = []
+            page.on('pageerror', lambda error: page_errors.append(str(error)))
+            page.goto(browser_server + '/demo')
+            expect(page.locator('#review-start')).to_have_text('Launch demo')
+            page.locator('#review-start').click()
+            expect(page.locator('#catalog')).to_contain_text('USB-C cable')
+            expect(page.locator('body')).not_to_have_attribute('aria-busy','true')
+            assert page.evaluate('getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim()') == '#ffffff'
+            page.emulate_media(color_scheme='dark')
+            assert page.evaluate('getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim()') == '#0d1117'
+            for width in [1280, 390, 320]:
+                page.set_viewport_size({'width':width,'height':844})
+                for view in ['inventory', 'reservations', 'administration']:
+                    page.locator(f'[data-view="{view}"]').click()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
+            page.locator('#logout').click()
+            expect(page.locator('#review-start')).to_be_visible()
             assert not page_errors
         finally:
             browser.close()
