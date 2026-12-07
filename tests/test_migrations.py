@@ -45,3 +45,26 @@ def test_migration_preserves_historical_stock_and_orders(database_url):
             conn.execute(text("UPDATE orders SET owner_id='missing' WHERE id='old'"))
     finally:
         engine.dispose()
+
+
+def test_current_schema_skips_redundant_upgrade(database_url, monkeypatch):
+    engine, _ = connect(database_url)
+    try:
+        upgrade(engine)
+        def unexpected_upgrade(*args, **kwargs):
+            pytest.fail("Alembic upgrade must not run for an already-current schema")
+        monkeypatch.setattr("stockroom.migration.command.upgrade", unexpected_upgrade)
+        upgrade(engine)
+        require_current_schema(engine)
+    finally:
+        engine.dispose()
+
+
+def test_workspace_supports_head_without_authentication(anonymous):
+    response = anonymous.get("/")
+    head = anonymous.head("/")
+    assert response.status_code == head.status_code == 200
+    assert head.content == b""
+    assert head.headers["content-type"] == response.headers["content-type"]
+    assert head.headers["content-security-policy"] == response.headers["content-security-policy"]
+    assert head.headers["content-length"] == str(len(response.content))
